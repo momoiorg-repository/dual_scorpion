@@ -1,14 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
-import {
-  Area,
-  AreaChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  YAxis,
-} from "recharts";
+import { useEffect, useState } from "react";
+import { Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useApi } from "@/contexts/ApiContext";
-import { getMotion } from "@/lib/datasetApi";
+import { getMotion, type MotionResponse } from "@/lib/datasetApi";
 
 interface MotionTraceProps {
   repoId: string;
@@ -17,118 +10,108 @@ interface MotionTraceProps {
   onSeekFrame: (frameIndex: number) => void;
 }
 
-/**
- * Aggregate joint motion across the episode — one value per frame, summing the
- * absolute change of every joint in the commanded action vector.
- *
- * Collapsing all joints into a single trace is the point: it makes the shape of
- * a demonstration legible at a glance (idle head, the busy middle, idle tail)
- * without asking anyone to read six overlapping lines.
- */
-const MotionTrace: React.FC<MotionTraceProps> = ({
-  repoId,
-  episodeIndex,
-  currentFrame,
-  onSeekFrame,
-}) => {
+const colors = [
+  "#38bdf8", "#f97316", "#a3e635", "#c084fc", "#f472b6", "#facc15", "#34d399", "#f87171",
+  "#67e8f9", "#fdba74", "#d9f99d", "#ddd6fe", "#fbcfe8", "#fef08a", "#99f6e4", "#fecaca",
+];
+
+export default function MotionTrace({ repoId, episodeIndex, currentFrame, onSeekFrame }: MotionTraceProps) {
   const { baseUrl, fetchWithHeaders } = useApi();
-  const [motion, setMotion] = useState<number[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [groups, setGroups] = useState<MotionResponse["groups"]>([]);
+  const [selection, setSelection] = useState(0);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    setError(null);
+    setGroups([]);
+    setSelection(0);
+    setHidden([]);
+    setMessage(null);
     getMotion(baseUrl, fetchWithHeaders, repoId, episodeIndex, controller.signal)
-      .then((r) => {
+      .then((result) => {
         if (controller.signal.aborted) return;
-        if (!r.success) {
-          setMotion(null);
-          setError(r.message ?? "No action stream");
+        if (!result.success || !result.groups?.length) {
+          setMessage(result.message ?? "No numeric action or state channels");
           return;
         }
-        setMotion(r.motion);
+        setGroups(result.groups);
       })
-      .catch((e) => {
-        if (controller.signal.aborted) return;
-        setMotion(null);
-        setError(e instanceof Error ? e.message : "No action stream");
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Unable to read channels");
       });
     return () => controller.abort();
   }, [baseUrl, fetchWithHeaders, repoId, episodeIndex]);
 
-  const data = useMemo(
-    () => (motion ?? []).map((v, i) => ({ frame: i, motion: v })),
-    [motion],
-  );
-
-  if (error) {
-    return (
-      <div className="flex h-[64px] items-center justify-center rounded-md border border-gray-800 bg-gray-950 text-[11px] text-gray-600">
-        Joint motion unavailable — {error}
-      </div>
-    );
+  const group = groups?.[selection];
+  if (!group) {
+    return <p className="rounded-md border border-gray-800 p-2 text-xs text-gray-400">{message ?? "Loading channels…"}</p>;
   }
-
-  if (!motion) {
-    return <div className="h-[64px] rounded-md border border-gray-800 bg-gray-950" />;
-  }
-
+  const cursor = group.samples.find((sample) => sample.frame === currentFrame)?.time_s;
   return (
-    <div className="rounded-md border border-gray-800 bg-gray-950 px-1 pb-1 pt-1.5">
-      <div className="flex items-center justify-between px-2 pb-1">
-        <span className="text-[10px] uppercase tracking-wider text-gray-600">
-          Joint motion
-        </span>
-        <span className="text-[10px] tabular-nums text-gray-600">
-          frame {currentFrame}
-        </span>
-      </div>
-      <div className="h-[52px] w-full cursor-pointer">
+    <section aria-label="Episode channels" className="rounded-md border border-gray-800 bg-gray-950 p-2">
+      <label className="text-xs text-gray-300">
+        Channels{" "}
+        <select
+          className="rounded bg-gray-800 px-2 py-1 text-white"
+          value={selection}
+          onChange={(event) => {
+            setSelection(Number(event.target.value));
+            setHidden([]);
+          }}
+        >
+          {groups?.map((entry, index) => (
+            <option key={`${entry.feature}:${entry.unit}`} value={index}>
+              {entry.feature} ({entry.unit})
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="h-[244px] w-full cursor-pointer">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart
-            data={data}
-            margin={{ top: 2, right: 4, bottom: 0, left: 4 }}
-            onClick={(e) => {
-              // activeLabel is the `frame` value under the cursor.
-              const f = e?.activeLabel;
-              if (f !== undefined && f !== null) onSeekFrame(Number(f));
+          <LineChart
+            data={group.samples}
+            margin={{ top: 8, right: 18, bottom: 15, left: 12 }}
+            onClick={(event) => {
+              const index = Number(event?.activeTooltipIndex);
+              if (Number.isInteger(index) && group.samples[index]) onSeekFrame(group.samples[index].frame);
             }}
           >
-            <defs>
-              <linearGradient id="motionFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#f97316" stopOpacity={0.5} />
-                <stop offset="100%" stopColor="#f97316" stopOpacity={0.04} />
-              </linearGradient>
-            </defs>
-            <YAxis hide domain={[0, "dataMax"]} />
-            <Tooltip
-              contentStyle={{
-                background: "#0a0a0a",
-                border: "1px solid #1f2937",
-                borderRadius: 6,
-                fontSize: 11,
-                padding: "4px 8px",
+            <XAxis
+              dataKey="time_s"
+              type="number"
+              domain={["dataMin", "dataMax"]}
+              tick={{ fontSize: 10 }}
+              tickFormatter={(value: number) => value.toFixed(2)}
+              label={{ value: "Time (s)", position: "insideBottom", offset: -10, fontSize: 10 }}
+            />
+            <YAxis tick={{ fontSize: 10 }} label={{ value: group.unit, angle: -90, position: "insideLeft", fontSize: 10 }} />
+            <Tooltip labelFormatter={(value: number) => `${Number(value).toFixed(3)} s`} />
+            <Legend
+              verticalAlign="top"
+              wrapperStyle={{ fontSize: 10 }}
+              onClick={(entry) => {
+                const id = String(entry.dataKey);
+                setHidden((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
               }}
-              labelStyle={{ color: "#9ca3af" }}
-              itemStyle={{ color: "#fb923c" }}
-              formatter={(v: number) => [v.toFixed(2), "motion"]}
-              labelFormatter={(l) => `Frame ${l}`}
             />
-            <Area
-              type="monotone"
-              dataKey="motion"
-              stroke="#f97316"
-              strokeWidth={1.25}
-              fill="url(#motionFill)"
-              isAnimationActive={false}
-              dot={false}
-            />
-            <ReferenceLine x={currentFrame} stroke="#e5e7eb" strokeWidth={1} />
-          </AreaChart>
+            {group.series.map((series, index) => (
+              <Line
+                key={series.id}
+                dataKey={series.id}
+                name={series.name}
+                hide={hidden.includes(series.id)}
+                stroke={colors[index % colors.length]}
+                strokeDasharray={index >= colors.length ? "4 2" : undefined}
+                isAnimationActive={false}
+                dot={false}
+                connectNulls={false}
+              />
+            ))}
+            {cursor !== undefined && <ReferenceLine x={cursor} stroke="#e5e7eb" />}
+          </LineChart>
         </ResponsiveContainer>
       </div>
-    </div>
+    </section>
   );
-};
-
-export default MotionTrace;
+}

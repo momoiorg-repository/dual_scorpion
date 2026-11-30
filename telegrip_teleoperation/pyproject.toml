@@ -34,6 +34,7 @@ dev = [
 [project.scripts]
 telegrip = "telegrip.main:main_cli"
 mocopi-track = "telegrip.mocopi.__main__:main"
+mocopi-dataset = "telegrip.mocopi.dataset.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/momoiorg-repository/dual_scorpion"

@@ -162,6 +162,7 @@ def capture_session(
     reference_id=None,
     trim_end_s=0.0,
     manual_stop=None,
+    accessories=None,
 ):
     """Write one immutable raw session. Each stream keeps its acquisition times.
 
@@ -177,6 +178,8 @@ def capture_session(
         raise ValueError("head_source must be mocopi/slam and image_port must be valid")
     if reference_id is not None and not reference_id.strip():
         raise ValueError("reference_id must not be empty")
+    if accessories is not None and (fake or reference_id is None):
+        raise ValueError("Live gripper capture needs an explicit reference ID and real sources")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     (output / "images").mkdir()
@@ -233,6 +236,7 @@ def capture_session(
     errors = []
     counts = {"camera_frames": 0, "mocopi_frames": 0, "mocopi_discarded": 0}
     worker = None
+    accessory_recorder = None
     try:
         if receiver is None:
             receiver = (
@@ -284,6 +288,7 @@ def capture_session(
         def receive():
             previous = -np.inf
             previous_frame_id = -1
+            previous_epoch = None
             try:
                 with ExitStack() as stack:
                     file = stack.enter_context((output / "mocopi.jsonl").open("w", encoding="utf-8"))
@@ -313,6 +318,13 @@ def capture_session(
                                 raise ValueError(
                                     "mocopi frame sequence reset; start a new recording and reference"
                                 )
+                            epoch = getattr(sample, "stream_epoch", None)
+                            if (
+                                accessories is not None
+                                and previous_epoch is not None
+                                and epoch != previous_epoch
+                            ):
+                                raise ValueError("Mocopi skeleton changed during calibrated capture")
                             bones = {
                                 str(k): validate_pose(v).tolist() for k, v in sample.bones.items() if k <= 18
                             }
@@ -322,11 +334,13 @@ def capture_session(
                                 {
                                     "timestamp_s": relative_stamp,
                                     "frame_id": sample.frame_id,
+                                    "stream_epoch": epoch,
                                     "bones": bones,
                                 },
                             )
                             previous = sample.timestamp
                             previous_frame_id = sample.frame_id
+                            previous_epoch = epoch
                             counts["mocopi_frames"] += 1
                             ready.set()
                         if slam_receiver:
@@ -378,9 +392,14 @@ def capture_session(
         metadata["camera"]["frame_id_source"] = (
             "bridge_sequence" if hasattr(camera, "last_frame_id") else "recorder_sequence"
         )
+        if accessories is not None:
+            from .gripper_capture import AccessoryRecorder
+
+            accessory_recorder = AccessoryRecorder(accessories, output, origin, stop, errors)
+            metadata["accessories"] = accessory_recorder.start()
+            metadata["gripper_recorded"] = True
         print(
-            f"Recording up to {duration:g} s to {output} "
-            "(head camera + mocopi, no robot/gripper); press q to finish",
+            f"Recording up to {duration:g} s to {output} (head camera + mocopi); press q to finish",
             flush=True,
         )
         import cv2
@@ -453,6 +472,10 @@ def capture_session(
         raise
     finally:
         stop.set()
+        if accessory_recorder:
+            accessory_recorder.close()
+            if errors:
+                metadata["status"] = "aborted"
         if worker:
             worker.join(timeout=5)
             if worker.is_alive():

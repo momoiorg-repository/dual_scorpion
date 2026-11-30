@@ -41,6 +41,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -392,6 +393,80 @@ def episode_motion_trace(dataset_dir: Path, episode_idx: int) -> list[float]:
     for prev, cur in zip(actions, actions[1:], strict=False):
         trace.append(float(sum(abs(c - p) for p, c in zip(prev, cur, strict=False))))
     return trace
+
+
+def episode_channel_series(dataset_dir: Path, episode_idx: int) -> list[dict[str, Any]]:
+    """Read named numeric channels with their original timestamps and gaps."""
+    import pyarrow.parquet as pq
+
+    info = read_info(dataset_dir)
+    features = info.get("features", {})
+    file_path = _resolve_action_file(dataset_dir, episode_idx)
+    if file_path is None:
+        raise EpisodeNotFoundError(f"No data parquet for episode {episode_idx}")
+    names = pq.read_schema(file_path).names
+    time_columns = [key for key in ("timestamp", "frame_index") if key in names]
+    columns = [key for key in ("action", "observation.state") if key in names]
+    table = pq.read_table(file_path, columns=["episode_index", *time_columns, *columns]).to_pylist()
+    rows = [row for row in table if row["episode_index"] == episode_idx]
+    if not rows:
+        raise EpisodeNotFoundError(f"No frames for episode {episode_idx}")
+    model_degrees = any(
+        (dataset_dir / "meta" / file).is_file()
+        for file in ("mocopi_joint_dataset.json", "mocopi_ft_dataset.json", "human_gripper_dataset.json")
+    )
+    fps = float(info.get("fps") or 0)
+    if "timestamp" not in time_columns and (not math.isfinite(fps) or fps <= 0):
+        raise ValueError("Episode has neither timestamps nor a valid FPS")
+    first_time = rows[0].get("timestamp", 0.0)
+    samples = [
+        (row.get("frame_index", i), row["timestamp"] - first_time if "timestamp" in row else i / fps)
+        for i, row in enumerate(rows)
+    ]
+    if any(not math.isfinite(t) for _, t in samples):
+        raise ValueError("Episode contains invalid timestamps")
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for feature in columns:
+        metadata = features.get(feature, {})
+        vectors = [row[feature] if isinstance(row[feature], list) else [row[feature]] for row in rows]
+        shape = metadata.get("shape")
+        if shape is not None and len(shape) != 1:
+            continue
+        width = int(shape[0]) if shape else max(map(len, vectors))
+        channel_names = metadata.get("names")
+        for index in range(width):
+            name = (
+                str(channel_names[index])
+                if isinstance(channel_names, list) and index < len(channel_names)
+                else f"Channel {index + 1}"
+            )
+            unit = metadata.get("unit")
+            if not isinstance(unit, str):
+                if name.endswith("_m"):
+                    unit = "m"
+                elif name.endswith((".qx", ".qy", ".qz", ".qw")):
+                    unit = "quaternion"
+                elif name.endswith(("_deg", ".deg")) or (
+                    model_degrees and ("joint" in name or "gripper" in name)
+                ):
+                    unit = "deg"
+                else:
+                    unit = "unknown"
+            key = f"channel_{index}"
+            group = groups.setdefault(
+                (feature, unit),
+                {
+                    "feature": feature,
+                    "unit": unit,
+                    "series": [],
+                    "samples": [{"frame": frame, "time_s": stamp} for frame, stamp in samples],
+                },
+            )
+            group["series"].append({"id": key, "name": name})
+            for record, vector in zip(group["samples"], vectors, strict=True):
+                value = vector[index] if index < len(vector) else None
+                record[key] = value if isinstance(value, (int, float)) and math.isfinite(value) else None
+    return list(groups.values())
 
 
 def _locate_fallback(

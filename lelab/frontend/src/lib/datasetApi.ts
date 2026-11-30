@@ -57,6 +57,12 @@ export interface MotionResponse {
   /** One aggregate value per frame: the sum of absolute joint deltas. */
   motion: number[];
   max_motion: number;
+  groups?: {
+    feature: string;
+    unit: string;
+    series: { id: string; name: string }[];
+    samples: ({ frame: number; time_s: number } & Record<string, number | null>)[];
+  }[];
 }
 
 export interface Thumbnail {
@@ -112,6 +118,7 @@ export async function getMotion(
   const qs = new URLSearchParams({
     repo_id: repoId,
     episode_index: String(episodeIndex),
+    channels: "true",
   });
   return apiRequest<MotionResponse>(baseUrl, fetcher, `/dataset-motion?${qs}`, {
     signal,

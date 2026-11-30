@@ -377,3 +377,13 @@ Issues and PRs are encouraged—especially around documentation gaps, new teleop
 Apache License 2.0 (see `LICENSE`). Use the assets freely within the terms, and consider sharing back improvements to benefit other dual_scorpion builders.
 
 **Author:** CHEN JUNGMING (陳俊銘)
+
+## Mocopi と HumanGripper の物体操作データ
+
+ワークスペースのインストール後、仮想環境を有効にすると `mocopi-dataset --help` と `mocopi-track --help` を直接実行できます。左右の単体モーターには `lerobot-setup-motors` と `lerobot-calibrate` を使います。
+
+- [固定 TCP と左右グリッパーの校正](docs/human_gripper_calibration.md)
+- [絶対 TCP 収録、LeRobot 変換、LeLab、MuJoCo 再生](docs/mocopi_pipeline.md)
+- [IK 方式の一括比較](docs/ik_comparison.md)
+- [実機再生のオフライン事前検証と Cube 評価](docs/real_robot_evaluation.md)
+- [実収録の再解析と統合の検証結果](docs/human_gripper_integration_report.md)

@@ -738,10 +738,16 @@ def locate_video_file(repo_id: str, camera: str, chunk: int, file_index: int) ->
     return episode_media.resolve_video_file(dataset_dir, camera, chunk, file_index)
 
 
-def handle_episode_motion(repo_id: str, episode_index: int) -> dict[str, Any]:
+def handle_episode_motion(repo_id: str, episode_index: int, *, channels: bool = False) -> dict[str, Any]:
     """Per-frame aggregate joint motion for one episode."""
     try:
         dataset_dir = episode_media.resolve_dataset_dir(repo_id)
+        if channels:
+            return {
+                "success": True,
+                "episode_index": episode_index,
+                "groups": episode_media.episode_channel_series(dataset_dir, episode_index),
+            }
         trace = episode_media.episode_motion_trace(dataset_dir, episode_index)
     except (episode_media.DatasetNotFoundError, episode_media.EpisodeNotFoundError) as e:
         return {"success": False, "message": str(e)}

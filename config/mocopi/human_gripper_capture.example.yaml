@@ -1,0 +1,16 @@
+# Copy to a local file and replace the two ports, calibration paths and IDs.
+grippers:
+  left:
+    port: /dev/serial/by-id/REPLACE_LEFT
+    motor_calibration: /absolute/path/to/HumanGripper_L.json
+    model: sts3215
+    sensor_id: REPLACE_LEFT_MOCOPI_ID
+    mount_id: REPLACE_LEFT_MOUNT
+  right:
+    port: /dev/serial/by-id/REPLACE_RIGHT
+    motor_calibration: /absolute/path/to/HumanGripper_R.json
+    model: sts3215
+    sensor_id: REPLACE_RIGHT_MOCOPI_ID
+    mount_id: REPLACE_RIGHT_MOUNT
+# Optional. Add left or right with device, width, height, fps, and optional fourcc.
+wrist_cameras: {}

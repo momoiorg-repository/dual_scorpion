@@ -450,3 +450,46 @@ def test_motion_trace_missing_episode(dataset: str) -> None:
 
     with pytest.raises(EpisodeNotFoundError):
         episode_motion_trace(resolve_dataset_dir(dataset), 99)
+
+
+def test_channel_series_preserves_independent_channels_and_timestamps(tmp_path):
+    import json
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from lelab.episode_media import episode_channel_series
+
+    root = tmp_path / "test"
+    data = root / "data/chunk-000"
+    data.mkdir(parents=True)
+    (root / "meta").mkdir()
+    features = {
+        "action": {"shape": [3], "names": ["left.pos", "right.pos", "right.pos"], "unit": "deg"},
+        "observation.state": {"shape": [1], "names": ["hand.x_m"]},
+    }
+    (root / "meta/info.json").write_text(json.dumps({"fps": 30, "features": features}))
+    pq.write_table(
+        pa.table(
+            {
+                "episode_index": [0, 0, 0, 1],
+                "frame_index": [0, 1, 2, 0],
+                "timestamp": [1.0, 1.03, 1.15, 0.0],
+                "action": [
+                    [0.0, 2.0, 3.0],
+                    [2.0, 0.0, None],
+                    [0.0, 1.0, float("nan")],
+                    [500.0, 500.0, 500.0],
+                ],
+                "observation.state": [[1.0], [2.0], [4.0], [100.0]],
+            }
+        ),
+        data / "file-000.parquet",
+    )
+    action, state = episode_channel_series(root, 0)
+    assert [series["id"] for series in action["series"]] == ["channel_0", "channel_1", "channel_2"]
+    assert [row["channel_0"] for row in action["samples"]] == [0.0, 2.0, 0.0]
+    assert [row["channel_1"] for row in action["samples"]] == [2.0, 0.0, 1.0]
+    assert [row["channel_2"] for row in action["samples"]] == [3.0, None, None]
+    assert [row["time_s"] for row in action["samples"]] == pytest.approx([0.0, 0.03, 0.15])
+    assert state["unit"] == "m" and state["samples"][-1]["channel_0"] == 4.0

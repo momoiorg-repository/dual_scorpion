@@ -100,6 +100,7 @@ def recorded_joint_frames(repo_id: str, episode_index: int, robot_name: str | No
         raise ValueError("The episode has no named observation.state joints.")
 
     mapping = {}
+    gripper_in_cad_degrees = (dataset_dir / "meta" / "human_gripper_dataset.json").is_file()
     if robot_type == "dual_scorpion_kinematic":
         # Converted joint datasets store Full CAD angles directly in degrees.
         mapping = {"sides": {side: {"sign": [1] * 7, "offset_deg": [0] * 7} for side in ("left", "right")}}
@@ -118,5 +119,11 @@ def recorded_joint_frames(repo_id: str, episode_index: int, robot_name: str | No
     frames = []
     for values in episode_media.load_episode_vectors(dataset_dir, episode_index, "observation.state"):
         positions = {key: value for key, value in zip(names, values, strict=True) if math.isfinite(value)}
-        frames.append(scorpion_joint_frame(positions, mapping))
+        frame = scorpion_joint_frame(positions, mapping)
+        if gripper_in_cad_degrees and robot_type == "dual_scorpion_kinematic":
+            for side, suffix in (("right", "R"), ("left", "L")):
+                key = f"{side}_gripper.pos"
+                if key in positions:
+                    frame["joints"][f"joint7_{suffix}"] = math.radians(positions[key])
+        frames.append(frame)
     return frames

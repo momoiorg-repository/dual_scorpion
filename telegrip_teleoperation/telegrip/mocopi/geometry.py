@@ -52,6 +52,7 @@ class MocopiSample:
     bones: dict[int, np.ndarray]
     frame_id: int = -1
     valid: bool = True
+    stream_epoch: int | None = None
 
 
 @dataclass

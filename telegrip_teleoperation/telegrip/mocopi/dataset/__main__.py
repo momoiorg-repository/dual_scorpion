@@ -35,6 +35,9 @@ def parser():
     capture.add_argument("--head-source", choices=["mocopi", "slam"], default="mocopi")
     capture.add_argument("--image-port", type=int, default=12354, help="Local rectified image stream port")
     capture.add_argument("--reference-id", help="Identifier for this mocopi coordinate/calibration epoch")
+    capture.add_argument(
+        "--human-gripper", help="YAML for standalone encoder ports and optional wrist cameras"
+    )
     convert = sub.add_parser("convert", help="Create a local LeRobot v3 dataset")
     convert.add_argument(
         "--input", action="append", required=True, help="Raw session folder; repeat for each"
@@ -415,6 +418,15 @@ def parser():
     compare.add_argument("--output", help="New JSON comparison report")
     compare.add_argument("--left-urdf", help="Left-arm URDF used in the plan")
     compare.add_argument("--right-urdf", help="Right-arm URDF used in the plan")
+    audit = sub.add_parser(
+        "audit-episode", help="Compare raw capture, Parquet channels, targets and modeled FK"
+    )
+    for option in ("raw", "human-dataset", "joint-dataset", "plot-dataset", "plan", "output"):
+        audit.add_argument(f"--{option}", required=True)
+    audit.add_argument("--episode", type=int, default=0)
+    from .gripper_cli import add_commands
+
+    add_commands(sub)
     return result
 
 
@@ -423,7 +435,24 @@ def main():
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     try:
         config = load_config(args.config, camera=getattr(args, "camera", None))
-        if args.command == "capture":
+        if args.command.startswith("human-gripper-"):
+            from .gripper_cli import dispatch
+
+            result = dispatch(args, config)
+        elif args.command == "audit-episode":
+            from .episode_audit import audit
+
+            result = audit(
+                config,
+                args.raw,
+                args.human_dataset,
+                args.joint_dataset,
+                args.plot_dataset,
+                args.plan,
+                args.output,
+                args.episode,
+            )
+        elif args.command == "capture":
             result = capture_session(
                 config,
                 args.output,
@@ -434,6 +463,7 @@ def main():
                 image_port=args.image_port,
                 reference_id=args.reference_id,
                 trim_end_s=args.trim_end,
+                accessories=args.human_gripper,
             )
         elif args.command == "convert":
             from .convert import convert_sessions
@@ -839,7 +869,7 @@ def main():
                 episode_index=args.episode,
             )
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
-    except (ValueError, RuntimeError, OSError) as exc:
+    except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
         parser().exit(1, f"Error: {exc}\n")
 
 

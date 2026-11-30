@@ -61,15 +61,19 @@ def _add_obstacles(spec, mujoco, obstacles):
         )
 
 
-def build_full_model(path, mujoco, obstacles=()):
+def build_full_model(path, mujoco, obstacles=(), *, fixed_gripper_tcp=False):
     path = Path(path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Full MuJoCo model not found: {path}")
     spec = mujoco.MjSpec.from_file(str(path))
     for side, suffix in SUFFIX.items():
-        tcp = spec.body(f"{suffix.lower()}_link_8")
-        tcp.add_site(name=f"{side}/tcp_site", size=[0.002, 0, 0], rgba=[0, 0, 0, 0])
-        add_orientation_axes(tcp, f"{side}/actual_axis", mujoco, 0.07, 1)
+        moving = spec.body(f"{suffix.lower()}_link_8")
+        body = spec.body(f"{suffix.lower()}_link_7") if fixed_gripper_tcp else moving
+        # The fixed convention uses the CAD zero-jaw frame rigidly attached to link 7.
+        relative = {"pos": moving.pos.copy(), "quat": moving.quat.copy()} if fixed_gripper_tcp else {}
+        body.add_site(name=f"{side}/tcp_site", size=[0.002, 0, 0], rgba=[0, 0, 0, 0], **relative)
+        axis_body = body.add_body(name=f"{side}/fixed_tcp_axes", **relative) if relative else body
+        add_orientation_axes(axis_body, f"{side}/actual_axis", mujoco, 0.07, 1)
         spec.body(f"{suffix.lower()}_link_5").add_site(
             name=f"{side}/elbow_actual", size=[0.008, 0, 0], rgba=[0.9, 0.3, 0.8, 1]
         )
@@ -266,7 +270,12 @@ class FullMujocoSimulation:
             {"schema": "dual_scorpion.mocopi.obstacles.v1", "obstacles": obstacles or []}
         )
         self.obstacles_sha256 = obstacles_sha256(self.obstacles)
-        self.model = build_full_model(full_model_path(config), mujoco, self.obstacles)
+        self.model = build_full_model(
+            full_model_path(config),
+            mujoco,
+            self.obstacles,
+            fixed_gripper_tcp=config.get("fixed_gripper_tcp", False),
+        )
         self.data = mujoco.MjData(self.model)
         self.ik_mode = config.get("ik_mode", "default")
         self.orientation_tolerance_deg = float(config.get("ik_orientation_tolerance_deg", 15.0))

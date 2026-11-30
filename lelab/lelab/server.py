@@ -536,8 +536,10 @@ def dataset_episode(repo_id: str, episode_index: int):
 
 
 @app.get("/dataset-motion")
-def dataset_motion(repo_id: str, episode_index: int):
-    """Per-frame aggregate joint motion (sum of absolute joint deltas)."""
+def dataset_motion(repo_id: str, episode_index: int, channels: bool = False):
+    """Return channel traces or the legacy aggregate."""
+    if channels:
+        return dataset_browser.handle_episode_motion(repo_id, episode_index, channels=True)
     return dataset_browser.handle_episode_motion(repo_id, episode_index)
 
 

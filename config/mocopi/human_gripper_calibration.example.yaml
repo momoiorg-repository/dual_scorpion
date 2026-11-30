@@ -1,0 +1,53 @@
+# Replace all evidence fields. Empty sequences are intentionally invalid.
+evidence: real
+world:
+  reference_id: workbench-epoch-A
+  source: mocopi
+  head_calibration_sha256: null
+  tracking_mode: upper_body
+sides:
+  left:
+    sensor_id: REPLACE_LEFT_MOCOPI_ID
+    mount_id: REPLACE_LEFT_MOUNT
+    fixture_tcp_evidence: ''
+    tcp_to_fixture_point_m: []  # Measured probe centre in the fixed TCP frame.
+    pivot:
+      fit_session: /absolute/path/to/left-fit
+      validation_session: /absolute/path/to/left-validation
+      # cad_offset_m: []     # Optional. Estimated source-to-probe vector.
+    orientation:
+      max_error_deg: 5
+      fit: []                # Each item has source_pose and world_tcp_pose.
+      validation: []
+    gripper:
+      human_calibration_sha256: ''
+      measurement_basis: ''
+      human_count_to_angle_deg: []
+      angle_to_robot_joint_deg: []
+      safe_robot_joint_deg: []
+      validation: []         # [Human raw count, physical aperture angle deg, robot CAD angle deg]
+      validation_max_deg: 3
+  right:
+    sensor_id: REPLACE_RIGHT_MOCOPI_ID
+    mount_id: REPLACE_RIGHT_MOUNT
+    fixture_tcp_evidence: ''
+    tcp_to_fixture_point_m: []
+    pivot:
+      fit_session: /absolute/path/to/right-fit
+      validation_session: /absolute/path/to/right-validation
+    orientation:
+      max_error_deg: 5
+      fit: []
+      validation: []
+    gripper:
+      human_calibration_sha256: ''
+      measurement_basis: ''
+      human_count_to_angle_deg: []
+      angle_to_robot_joint_deg: []
+      safe_robot_joint_deg: []
+      validation: []
+      validation_max_deg: 3
+registration:
+  max_error_m: 0.015
+  fit: []                     # Each item has side, source_pose and robot_point_m.
+  validation: []

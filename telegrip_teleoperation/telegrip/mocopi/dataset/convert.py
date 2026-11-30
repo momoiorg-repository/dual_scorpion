@@ -51,6 +51,8 @@ def convert_sessions(
     if root.exists():
         raise FileExistsError(f"Dataset output already exists: {root}")
     sessions = [Session(path) for path in inputs]
+    if any(session.meta.get("gripper_recorded") for session in sessions):
+        raise ValueError("Use human-gripper-build for sessions with encoder data")
     sources = {session.meta["source"] for session in sessions}
     if len(sources) > 1 and not allow_mixed_sources:
         raise ValueError("Refusing to mix fake and real sessions without --allow-mixed-sources")

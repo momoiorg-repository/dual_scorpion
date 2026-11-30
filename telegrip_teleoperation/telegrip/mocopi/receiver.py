@@ -66,6 +66,7 @@ class MocopiDecoder:
     def __init__(self):
         self.rest = {}
         self.last_frame = None
+        self.stream_epoch = 0
 
     def decode(self, data, timestamp):
         tree = chunks(data)
@@ -78,6 +79,7 @@ class MocopiDecoder:
             # A newly received rest skeleton starts a new stream epoch.
             self.rest = rest
             self.last_frame = None
+            self.stream_epoch += 1
             return None
         if not list(flatten(tree, b"fram")):
             return None
@@ -100,7 +102,7 @@ class MocopiDecoder:
                 raise ValueError("Incomplete bone hierarchy")
             global_bones[index] = global_bones[parent] @ t if parent >= 0 else t
         self.last_frame = number if number >= 0 else self.last_frame
-        return MocopiSample(timestamp, global_bones, number)
+        return MocopiSample(timestamp, global_bones, number, stream_epoch=self.stream_epoch)
 
 
 class MocopiReceiver:

@@ -1,0 +1,412 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+from telegrip.mocopi.config import load_config
+from telegrip.mocopi.dataset import gripper_bundle as bundle, gripper_pipeline as pipeline
+from telegrip.mocopi.dataset.gripper_calibration import (
+    fit_orientation,
+    fit_pivot,
+    fit_registration,
+    interpolate_pose,
+    interval,
+    map_gripper,
+)
+from telegrip.mocopi.dataset.session import Session
+from telegrip.mocopi.full_mujoco import FullMujocoSimulation
+from telegrip.mocopi.geometry import inverse, pose
+
+ROOT = Path(__file__).resolve().parents[2]
+OFFSET = np.array([0.03, -0.04, 0.08])
+CENTER = np.array([0.2, 0.3, 1.1])
+
+
+def sweep(seed, noise=0, count=50):
+    rng = np.random.default_rng(seed)
+    q = Rotation.from_rotvec(rng.uniform(-0.7, 0.7, size=(count, 3)))
+    p = CENTER - q.apply(OFFSET) + rng.normal(0, noise, (count, 3))
+    return np.asarray([pose(point, rot) for point, rot in zip(p, q.as_quat(), strict=True)])
+
+
+@pytest.mark.parametrize(("noise", "outliers"), [(0, False), (0.001, False), (0.001, True)])
+def test_pivot(noise, outliers):
+    fit, check = sweep(1, noise), sweep(2, noise)
+    if outliers:
+        fit[:8, :3, 3] += [0.1, -0.2, 0.05]
+    result = fit_pivot(fit, check)
+    assert result["offset_m"] == pytest.approx(OFFSET, abs=0.002)
+    assert result["validation"]["pivot"]["fixed_point_error_m"]["rmse"] < 0.004
+    assert result["rejected"] == (8 if outliers else 0)
+
+
+def test_pivot_rejects_axis_and_bad_validation():
+    axes = Rotation.from_euler("z", np.linspace(-1, 1, 30)[:, None])
+    weak = [pose(CENTER - r.apply(OFFSET), r.as_quat()) for r in axes]
+    with pytest.raises(ValueError, match="independent rotation|stationary pivot"):
+        fit_pivot(weak, sweep(1))
+    shifted = sweep(2)
+    shifted[:, :3, 3] += [0.05, 0, 0]
+    with pytest.raises(ValueError, match="independent validation"):
+        fit_pivot(sweep(1), shifted)
+    with pytest.raises(ValueError, match="Invalid pose"):
+        fit_pivot([[0] * 7] * 20, shifted)
+
+
+def test_rigid_composition_registration_and_quaternion():
+    source, holdout = sweep(1)[:4], sweep(2)[:3]
+    offset = pose(OFFSET, Rotation.from_euler("x", 35, degrees=True).as_quat())
+    rotation, diagnostics = fit_orientation(
+        source, source @ offset, holdout, holdout @ offset, max_error_deg=1.0
+    )
+    assert rotation == pytest.approx(offset[:3, :3])
+    assert diagnostics["validation_deg"]["max"] < 1e-8
+    robot = pose([0.1, 0.3, -0.2], Rotation.from_euler("z", 45, degrees=True).as_quat())
+    p = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+    q = np.array([[0.1, 0.4, 0.5], [0.2, 0.6, 0.8]])
+    mapping, report = fit_registration(
+        p, p @ robot[:3, :3].T + robot[:3, 3], q, q @ robot[:3, :3].T + robot[:3, 3], max_error_m=1e-5
+    )
+    assert mapping == pytest.approx(robot, abs=1e-10)
+    assert report["rank"] == 3
+    right = pose(-OFFSET)
+    calibration = {
+        "robot_from_world": robot.tolist(),
+        "sides": {"left": {"source_from_tcp": offset.tolist()}, "right": {"source_from_tcp": right.tolist()}},
+    }
+    targets = bundle.absolute_targets({"14": source[0], "18": source[1]}, calibration)
+    assert targets["left"] == pytest.approx(robot @ source[0] @ offset)
+    assert targets["right"] == pytest.approx(robot @ source[1] @ right)
+    halfway = interpolate_pose(
+        pose(), pose([2, 0, 0], -Rotation.from_euler("z", 90, degrees=True).as_quat()), 0.5
+    )
+    assert halfway == pytest.approx(pose([1, 0, 0], Rotation.from_euler("z", 45, degrees=True).as_quat()))
+    assert interval([0.0, 0.02, 0.04], 0.03, 0.04) == pytest.approx((1, 2, 0.5))
+    with pytest.raises(ValueError, match="synchronized"):
+        interval([0.0, 0.9], 0.3, 0.06)
+
+
+def test_gripper_counts_to_signed_joint_angle():
+    mapping = {
+        "human_count_to_angle_deg": [[2500, 0], [1500, 50]],
+        "angle_to_robot_joint_deg": [[0, 0], [50, -45]],
+        "safe_robot_joint_deg": [-45, 0],
+    }
+    assert map_gripper(mapping, 2000) == pytest.approx((25, -22.5))
+    with pytest.raises(ValueError, match="outside"):
+        map_gripper(mapping, 100)
+
+
+def test_reset_epoch_is_rejected_even_when_frame_ids_increase():
+    with pytest.raises(ValueError, match="skeleton changed"):
+        bundle.check_sequence([{"frame_id": 2, "stream_epoch": 1}, {"frame_id": 3, "stream_epoch": 2}])
+
+
+def _raw_session(root, target, offsets):
+    import cv2
+
+    root.mkdir()
+    (root / "images").mkdir()
+    image = np.zeros((32, 32, 3), np.uint8)
+    motion, camera = [], []
+    meta = {
+        "schema": "dual_scorpion.mocopi.capture.v1",
+        "status": "complete",
+        "source": "fake",
+        "task": "Synthetic reference trajectory",
+        "mocopi": {
+            "reference_id": "fake-epoch",
+            "mode_declared": "upper_body",
+            "coordinate_axes": "x_forward_y_left_z_up",
+            "position_unit": "metre",
+            "bone_space": "mocopi_global",
+        },
+        "head_pose_source": "mocopi",
+        "camera": {"height": 32, "width": 32},
+        "camera_frames": len(target),
+        "mocopi_frames": len(target),
+        "gripper_recorded": True,
+        "accessories": {},
+    }
+    for side in ("left", "right"):
+        key = f"gripper_{side}"
+        meta["accessories"][key] = {
+            "file": f"{key}.jsonl",
+            "frames": len(target),
+            "calibration_sha256": "fake",
+            "sensor_id": side,
+            "mount_id": "fixture",
+        }
+        (root / f"{key}.jsonl").write_text(
+            "".join(
+                json.dumps({"timestamp_s": i / 30, "count": 1100 + i * (10 if side == "left" else 20)}) + "\n"
+                for i in range(len(target))
+            )
+        )
+    for i, pair in enumerate(target):
+        bone = {
+            "0": pose().tolist(),
+            "10": pose().tolist(),
+            "12": pose([0, 0.2, 1]).tolist(),
+            "13": pose([0.1, 0.3, 1]).tolist(),
+            "16": pose([0, -0.2, 1]).tolist(),
+            "17": pose([0.2, -0.3, 1]).tolist(),
+        }
+        for side, index in (("left", "14"), ("right", "18")):
+            bone[index] = (pair[side] @ inverse(offsets[side])).tolist()
+        motion.append({"timestamp_s": i / 30, "frame_id": i, "bones": bone})
+        rel = f"images/{i}.jpg"
+        assert cv2.imwrite(str(root / rel), image)
+        camera.append({"timestamp_s": i / 30, "frame_id": i, "file": rel})
+    for name, rows in (("mocopi", motion), ("camera", camera)):
+        (root / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (root / "session.json").write_text(json.dumps(meta))
+    return Session(root)
+
+
+def _synthetic_recipe(tmp_path, config, demo, offset):
+    epoch = bundle.world_context(demo)
+    fixture = np.array([0.005, 0.0, 0.02])
+    captures = []
+    for label, shift in (("fit", 0.0), ("validation", 0.4)):
+        tcp_frames = []
+        for t in np.linspace(shift, 2 * np.pi + shift, 60):
+            r = Rotation.from_rotvec([0.4 * np.sin(t), 0.5 * np.cos(t), 0.4 * np.sin(2 * t)])
+            tcp_frames.append(
+                {
+                    side: pose(
+                        CENTER + i * 0.05 - r.apply(matrix[:3, 3] + matrix[:3, :3] @ fixture), r.as_quat()
+                    )
+                    @ matrix
+                    for i, (side, matrix) in enumerate(offset.items())
+                }
+            )
+        captures.append(_raw_session(tmp_path / label, tcp_frames, offset))
+    sides = {}
+    for side, transform in offset.items():
+        orientation = []
+        bone = pipeline.BONES[side]
+        for capture in captures:
+            measured = []
+            for i in (0, 15, 30, 45):
+                source = np.asarray(capture.motion[i]["bones"][bone])
+                measured.append(
+                    {"source_pose": source.tolist(), "world_tcp_pose": (source @ transform).tolist()}
+                )
+            orientation.append(measured)
+        sides[side] = {
+            "sensor_id": side,
+            "mount_id": "fixture",
+            "fixture_tcp_evidence": "synthetic keyed fixture",
+            "tcp_to_fixture_point_m": fixture.tolist(),
+            "pivot": {"fit_session": "fit", "validation_session": "validation"},
+            "orientation": {"fit": orientation[0], "validation": orientation[1], "max_error_deg": 1.0},
+            "gripper": {
+                "human_calibration_sha256": "fake",
+                "measurement_basis": "synthetic",
+                "human_count_to_angle_deg": [[1000, 0], [2000, 45]],
+                "angle_to_robot_joint_deg": [[0, 0], [45, -10]],
+                "safe_robot_joint_deg": [-10, 0],
+                "validation": [[1250, 11.25, -2.5], [1750, 33.75, -7.5]],
+                "validation_max_deg": 0.1,
+            },
+        }
+
+    def points(values):
+        return [
+            {
+                "side": "left",
+                "source_pose": (pose(point) @ inverse(offset["left"])).tolist(),
+                "robot_point_m": list(point),
+            }
+            for point in values
+        ]
+
+    path = tmp_path / "recipe.json"
+    bundle.write_new_json(
+        path,
+        {
+            "world": epoch,
+            "evidence": "fake",
+            "sides": sides,
+            "registration": {
+                "fit": points([(0.1, 0, 0), (0.2, 0, 0), (0.1, 0.1, 0), (0.2, 0.1, 0.05)]),
+                "validation": points([(0.15, 0.04, 0), (0.12, 0.02, 0.06)]),
+                "max_error_m": 0.001,
+            },
+        },
+    )
+    return bundle.build_calibration(config, path, tmp_path / "calibration.json")
+
+
+def test_end_to_end_absolute_dataset_and_replay(tmp_path, monkeypatch):
+    pytest.importorskip("mujoco")
+    pytest.importorskip("av")
+    config = load_config(ROOT / "config/mocopi/tracking.yaml")
+    sim = FullMujocoSimulation(
+        {**config["robot"], "fixed_gripper_tcp": True, "start_pose": "neutral"}, gui=False
+    )
+    offset = {
+        side: pose((i * 0.01, -0.03, 0.08), Rotation.from_euler("z", i * 25, degrees=True).as_quat())
+        for i, side in enumerate(("left", "right"), 1)
+    }
+    targets = []
+    for i in range(4):
+        frame = {}
+        for side, arm in sim.arms.items():
+            joints = arm.last_valid_target.copy()
+            joints[0] += i * 0.65
+            pos, q = arm.solver.fk_solver.compute(joints)
+            frame[side] = pose(pos, q)
+        targets.append(frame)
+    first = {s: sim.arms[s].last_valid_target.copy() for s in ("left", "right")}
+    a = pipeline._preview_angles(sim, first)
+    for joints in first.values():
+        joints[7] = -10
+    b = pipeline._preview_angles(sim, first)
+    assert all(np.allclose(a[side], b[side]) for side in a)
+    sim.close()
+
+    session = _raw_session(tmp_path / "raw", targets, offset)
+    calibration = _synthetic_recipe(tmp_path, config, session, offset)
+    for side, transform in offset.items():
+        assert np.asarray(calibration["sides"][side]["source_from_tcp"]) == pytest.approx(transform, abs=1e-8)
+    calib = tmp_path / "calibration.json"
+    reference = tmp_path / "check.json"
+    bundle.write_new_json(
+        reference,
+        {
+            "mocopi_sha256": bundle.digest(session.root / "mocopi.jsonl"),
+            "points": [
+                {"side": side, "timestamp_s": i / 30, "robot_point_m": targets[i][side][:3, 3].tolist()}
+                for i, side in ((0, "left"), (0, "right"), (3, "left"))
+            ],
+        },
+    )
+    reports, output = tmp_path / "reports", tmp_path / "dataset"
+    pipeline.run(
+        config,
+        session.root,
+        calib,
+        reports,
+        fps=30,
+        gap=0.06,
+        reference=reference,
+        start=None,
+        end=None,
+        obstacles=None,
+        output=output,
+        repo_id="local/hg-test",
+    )
+    assert pipeline.verify_dataset(output)["frames"] == 3
+    plan = pipeline.load_plan(reports / "hand-6dof.plan.json", config)
+    assert json.loads(json.dumps(pipeline.replay(config, plan)))["success"] is True
+    _check_offline_preflight(config, plan, calibration, tmp_path, monkeypatch)
+    assert plan["frames"][-1]["arms"]["left"]["target_pose"][:3] == pytest.approx(targets[-1]["left"][:3, 3])
+    assert (
+        plan["frames"][-1]["arms"]["left"]["joint_deg"][7]
+        != plan["frames"][-1]["arms"]["right"]["joint_deg"][7]
+    )
+    compare_dir = tmp_path / "comparison"
+    comparison = pipeline.run(
+        config,
+        session.root,
+        calib,
+        compare_dir,
+        fps=30,
+        gap=0.06,
+        reference=reference,
+        start=None,
+        end=None,
+        obstacles=None,
+        compare=True,
+    )
+    assert tuple(comparison) == pipeline.IK_MODES
+    for mode in pipeline.IK_MODES:
+        compared = pipeline.load_plan(compare_dir / f"{mode}.plan.json", config)
+        assert (
+            compared["frames"][-1]["arms"]["left"]["target_pose"]
+            == plan["frames"][-1]["arms"]["left"]["target_pose"]
+        )
+    calibration["status"] = "failed"
+    invalid = tmp_path / "invalid.json"
+    bundle.write_new_json(invalid, calibration)
+    with pytest.raises(ValueError, match="Unvalidated"):
+        bundle.load_calibration(invalid, config)
+
+
+def _check_offline_preflight(config, plan, calibration, tmp_path, monkeypatch):
+    from telegrip.mocopi.dataset import hardware_dataset, real
+
+    # Stub file-calibrated robot metadata only. The MuJoCo replay and interval
+    # geometry checks still run against the actual model.
+    monkeypatch.setattr(real, "arm_and_gripper_follower", lambda *args: object())
+    monkeypatch.setattr(
+        hardware_dataset,
+        "load_mapping",
+        lambda path: {
+            "document": {
+                "sides": {side: {"sign": [1] * 7, "offset_deg": [0] * 7} for side in ("left", "right")}
+            }
+        },
+    )
+    monkeypatch.setattr(
+        hardware_dataset,
+        "validate_mapping_for_robot",
+        lambda *args, **kwargs: {
+            "verification_status": hardware_dataset.PHYSICALLY_VERIFIED,
+            "calibration_sha256": "mock",
+        },
+    )
+    monkeypatch.setattr(hardware_dataset, "motor_pose_limit_violations", lambda *args, **kwargs: [])
+    limits = tmp_path / "mock-limits.json"
+    bundle.write_new_json(
+        limits,
+        {
+            "calibration_sha256": "mock",
+            "sides": {
+                side: {
+                    "measurement_basis": "synthetic test",
+                    "cad_deg_to_follower_percent": [[-10, 100], [0, 0]],
+                    "safe_percent": [0, 100],
+                }
+                for side in ("left", "right")
+            },
+        },
+    )
+    with pytest.raises(ValueError, match="validated real calibration"):
+        pipeline.preflight(
+            config, plan, calibration, "mock", "mock", None, limits, speed_deg_s=100, gripper_speed_s=100
+        )
+    accepted = {
+        **plan,
+        "evidence": "real",
+        "obstacles": [{"name": "test-box", "center_m": [3, 3, 3], "half_size_m": [0.1, 0.1, 0.1]}],
+    }
+    result = pipeline.preflight(
+        config,
+        accepted,
+        {**calibration, "evidence": "real"},
+        "mock",
+        "mock",
+        None,
+        limits,
+        speed_deg_s=100,
+        gripper_speed_s=100,
+    )
+    assert result["status"] == "offline_checks_passed"
+    assert result["native_commands"][0]["left"][-1] == pytest.approx(10.0)
+    assert result["hardware_execution_authorized"] is False
+    rejected = pipeline.preflight(
+        config,
+        accepted,
+        {**calibration, "evidence": "real"},
+        "mock",
+        "mock",
+        None,
+        limits,
+        speed_deg_s=0.01,
+        gripper_speed_s=0.01,
+    )
+    assert rejected["status"] == "failed" and rejected["native_commands"] is None
