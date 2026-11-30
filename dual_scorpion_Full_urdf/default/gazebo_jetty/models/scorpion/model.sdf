@@ -3038,15 +3038,15 @@
     <link name="r_link_7">
       <pose>0.181637417021 0.17232716487 0.113776448683 0 0 0</pose>
       <inertial>
-        <pose>0.00241841066188 0.0253582868883 0.000145507128788 0 0 0</pose>
-        <mass>0.335090800747</mass>
+        <pose>0.00225561797943 0.0265416303842 0.000148982979144 0 0 0</pose>
+        <mass>0.341661169679</mass>
         <inertia>
-          <ixx>8.42521536908e-05</ixx>
-          <iyy>0.000113561722559</iyy>
-          <izz>0.000137734888488</izz>
-          <ixy>1.4312040587e-05</ixy>
-          <ixz>1.14152839231e-06</ixz>
-          <iyz>-2.47427573665e-07</iyz>
+          <ixx>0.000109566241614</ixx>
+          <iyy>0.000114226322296</iyy>
+          <izz>0.000163422258546</izz>
+          <ixy>1.76427442195e-05</ixy>
+          <ixz>1.14977329712e-06</ixz>
+          <iyz>-3.1862540018e-07</iyz>
         </inertia>
       </inertial>
       <visual name="r_link_7_visual">
@@ -3058,6 +3058,17 @@
         <material>
           <ambient>0.65 0.67 0.70 1</ambient>
           <diffuse>0.65 0.67 0.70 1</diffuse>
+        </material>
+      </visual>
+      <visual name="r_link_7_tpu_hex_gripp">
+        <geometry>
+          <mesh>
+            <uri>meshes/visual/r_link_7_tpu_hex_gripp.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>0.18 0.19 0.21 1</ambient>
+          <diffuse>0.18 0.19 0.21 1</diffuse>
         </material>
       </visual>
       <collision name="r_link_7_collision_0">
@@ -3270,19 +3281,139 @@
           </friction>
         </surface>
       </collision>
+      <collision name="r_link_7_collision_14">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_R_0.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_7_collision_15">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_R_1.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_7_collision_16">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_R_2.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_7_collision_17">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_R_3.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_7_collision_18">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_R_4.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_7_collision_19">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_R_5.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_7_collision_20">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_R_6.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_7_collision_21">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_R_7.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
     </link>
     <link name="r_link_8">
       <pose>0.201641513548 0.197019261603 0.131532343589 0 0 0</pose>
       <inertial>
-        <pose>-0.00128000498891 0.0213696619129 -0.0182334523572 0 0 0</pose>
-        <mass>0.0360479390996</mass>
+        <pose>-0.00329293194305 0.0278212342117 -0.0183559568724 0 0 0</pose>
+        <mass>0.0426183080315</mass>
         <inertia>
-          <ixx>2.42117815295e-05</ixx>
-          <iyy>7.46620713165e-06</iyy>
-          <izz>1.84601333631e-05</izz>
-          <ixy>1.03970348548e-06</ixy>
-          <ixz>-8.93557790173e-08</ixz>
-          <iyz>7.43165176776e-07</iyz>
+          <ixx>3.48615349625e-05</ixx>
+          <iyy>8.61974301843e-06</iyy>
+          <izz>2.99654650754e-05</izz>
+          <ixy>4.1022652269e-06</ixy>
+          <ixz>-1.47858887011e-07</ixz>
+          <iyz>9.27720611521e-07</iyz>
         </inertia>
       </inertial>
       <visual name="r_link_8_visual">
@@ -3294,6 +3425,17 @@
         <material>
           <ambient>0.65 0.67 0.70 1</ambient>
           <diffuse>0.65 0.67 0.70 1</diffuse>
+        </material>
+      </visual>
+      <visual name="r_link_8_tpu_hex_gripp">
+        <geometry>
+          <mesh>
+            <uri>meshes/visual/r_link_8_tpu_hex_gripp.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>0.18 0.19 0.21 1</ambient>
+          <diffuse>0.18 0.19 0.21 1</diffuse>
         </material>
       </visual>
       <collision name="r_link_8_collision_0">
@@ -3495,6 +3637,126 @@
         <geometry>
           <mesh>
             <uri>meshes/collision/joint8_EE_R_9.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_8_collision_14">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_R_0.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_8_collision_15">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_R_1.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_8_collision_16">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_R_2.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_8_collision_17">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_R_3.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_8_collision_18">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_R_4.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_8_collision_19">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_R_5.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_8_collision_20">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_R_6.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="r_link_8_collision_21">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_R_7.obj</uri>
           </mesh>
         </geometry>
         <surface>
@@ -5526,15 +5788,15 @@
     <link name="l_link_7">
       <pose>-0.181637417021 0.17232716487 0.113776448683 0 0 0</pose>
       <inertial>
-        <pose>-0.00241841022276 0.0253582869665 0.000145506456763 0 0 0</pose>
-        <mass>0.335090793441</mass>
+        <pose>-0.00225561589691 0.0265416304862 0.000148887885501 0 0 0</pose>
+        <mass>0.341661162373</mass>
         <inertia>
-          <ixx>8.42521512791e-05</ixx>
-          <iyy>0.000113561717153</iyy>
-          <izz>0.000137734884926</izz>
-          <ixy>-1.43120408824e-05</ixy>
-          <ixz>-1.14153270242e-06</ixz>
-          <iyz>-2.4742729661e-07</iyz>
+          <ixx>0.000109566232956</ixx>
+          <iyy>0.000114226314911</iyy>
+          <izz>0.000163422259108</izz>
+          <ixy>-1.7642777672e-05</ixy>
+          <ixz>-1.14965613042e-06</ixz>
+          <iyz>-3.16715516783e-07</iyz>
         </inertia>
       </inertial>
       <visual name="l_link_7_visual">
@@ -5546,6 +5808,17 @@
         <material>
           <ambient>0.65 0.67 0.70 1</ambient>
           <diffuse>0.65 0.67 0.70 1</diffuse>
+        </material>
+      </visual>
+      <visual name="l_link_7_tpu_hex_gripp">
+        <geometry>
+          <mesh>
+            <uri>meshes/visual/l_link_7_tpu_hex_gripp.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>0.18 0.19 0.21 1</ambient>
+          <diffuse>0.18 0.19 0.21 1</diffuse>
         </material>
       </visual>
       <collision name="l_link_7_collision_0">
@@ -5758,19 +6031,139 @@
           </friction>
         </surface>
       </collision>
+      <collision name="l_link_7_collision_14">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_L_0.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_7_collision_15">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_L_1.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_7_collision_16">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_L_2.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_7_collision_17">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_L_3.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_7_collision_18">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_L_4.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_7_collision_19">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_L_5.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_7_collision_20">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_L_6.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_7_collision_21">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link7_L_7.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
     </link>
     <link name="l_link_8">
       <pose>-0.201641513548 0.197019261603 0.131532343589 0 0 0</pose>
       <inertial>
-        <pose>0.00128000495986 0.0213696612456 -0.0182334523841 0 0 0</pose>
-        <mass>0.0360479400407</mass>
+        <pose>0.00329292526651 0.0278212335048 -0.0183551997454 0 0 0</pose>
+        <mass>0.0426183089726</mass>
         <inertia>
-          <ixx>2.4211782664e-05</ixx>
-          <iyy>7.46620766937e-06</iyy>
-          <izz>1.84601340095e-05</izz>
-          <ixy>-1.03970351227e-06</ixy>
-          <ixz>8.93557824948e-08</ixz>
-          <iyz>7.43165151689e-07</iyz>
+          <ixx>3.48614957587e-05</ixx>
+          <iyy>8.61969410213e-06</iyy>
+          <izz>2.99654573052e-05</izz>
+          <ixy>-4.10225567926e-06</ixy>
+          <ixz>1.47356002533e-07</ixz>
+          <iyz>9.266157396e-07</iyz>
         </inertia>
       </inertial>
       <visual name="l_link_8_visual">
@@ -5782,6 +6175,17 @@
         <material>
           <ambient>0.65 0.67 0.70 1</ambient>
           <diffuse>0.65 0.67 0.70 1</diffuse>
+        </material>
+      </visual>
+      <visual name="l_link_8_tpu_hex_gripp">
+        <geometry>
+          <mesh>
+            <uri>meshes/visual/l_link_8_tpu_hex_gripp.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <ambient>0.18 0.19 0.21 1</ambient>
+          <diffuse>0.18 0.19 0.21 1</diffuse>
         </material>
       </visual>
       <collision name="l_link_8_collision_0">
@@ -5983,6 +6387,126 @@
         <geometry>
           <mesh>
             <uri>meshes/collision/joint8_EE_L_9.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_8_collision_14">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_L_0.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_8_collision_15">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_L_1.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_8_collision_16">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_L_2.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_8_collision_17">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_L_3.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_8_collision_18">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_L_4.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_8_collision_19">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_L_5.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_8_collision_20">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_L_6.obj</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <mu>0.6</mu>
+              <mu2>0.6</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+      <collision name="l_link_8_collision_21">
+        <geometry>
+          <mesh>
+            <uri>meshes/collision/tpu_hex_gripp_link8_L_7.obj</uri>
           </mesh>
         </geometry>
         <surface>
