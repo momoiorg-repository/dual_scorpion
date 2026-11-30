@@ -62,12 +62,13 @@ class AccessoryRecorder:
 
     def start(self):
         settings = yaml.safe_load(self.path.read_text())
-        if set(settings["grippers"]) != set(SIDES):
-            raise ValueError("Specify both standalone gripper encoders")
-        ports = [str(Path(settings["grippers"][side]["port"]).resolve()) for side in SIDES]
+        grippers = settings["grippers"]
+        if not grippers or not set(grippers) <= set(SIDES):
+            raise ValueError("Specify the active standalone left and/or right gripper encoders")
+        ports = [str(Path(config["port"]).resolve()) for config in grippers.values()]
         if len(set(ports)) != len(ports):
             raise ValueError("Grippers must use separate controller ports")
-        for side, config in settings["grippers"].items():
+        for side, config in grippers.items():
             for key in ("sensor_id", "mount_id"):
                 if not isinstance(config[key], str) or not config[key].strip():
                     raise ValueError(f"{side} {key} must identify the installed sensor/mount")

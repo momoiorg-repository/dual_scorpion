@@ -1,0 +1,28 @@
+# Fill with independent measurements before running any hardware command.
+calibration_sha256: ""
+physical_measurement_basis: ""  # Evidence of the measured mechanical stop, torque/force, and E-stop test.
+max_start_arm_error_deg: null
+max_start_gripper_error_percent: null
+max_tracking_arm_error_deg: null
+max_tracking_gripper_error_percent: null
+max_bus_skew_s: null
+max_transaction_s: null
+sides:
+  left:
+    measurement_basis: ""
+    cad_deg_to_follower_percent: []  # Sort pairs by CAD degree; percent may increase or decrease.
+    safe_percent: []
+    cad_closed_deg: null  # Force-safe end of the evaluated range, measured on the robot.
+    closing_increases_percent: null
+    torque_limit_raw: null
+    max_load_raw: null
+    max_current_raw: null
+  right:
+    measurement_basis: ""
+    cad_deg_to_follower_percent: []
+    safe_percent: []
+    cad_closed_deg: null
+    closing_increases_percent: null
+    torque_limit_raw: null
+    max_load_raw: null
+    max_current_raw: null

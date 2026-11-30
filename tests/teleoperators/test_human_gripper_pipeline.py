@@ -103,7 +103,7 @@ def test_reset_epoch_is_rejected_even_when_frame_ids_increase():
         bundle.check_sequence([{"frame_id": 2, "stream_epoch": 1}, {"frame_id": 3, "stream_epoch": 2}])
 
 
-def _raw_session(root, target, offsets):
+def _raw_session(root, target, offsets, *, active=("left", "right")):
     import cv2
 
     root.mkdir()
@@ -129,7 +129,7 @@ def _raw_session(root, target, offsets):
         "gripper_recorded": True,
         "accessories": {},
     }
-    for side in ("left", "right"):
+    for side in active:
         key = f"gripper_{side}"
         meta["accessories"][key] = {
             "file": f"{key}.jsonl",
@@ -322,18 +322,130 @@ def test_end_to_end_absolute_dataset_and_replay(tmp_path, monkeypatch):
         obstacles=None,
         compare=True,
     )
-    assert tuple(comparison) == pipeline.IK_MODES
-    for mode in pipeline.IK_MODES:
+    assert tuple(comparison) == (*pipeline.IK_MODES, pipeline.COLLISION_IK)
+    for mode in comparison:
         compared = pipeline.load_plan(compare_dir / f"{mode}.plan.json", config)
         assert (
             compared["frames"][-1]["arms"]["left"]["target_pose"]
             == plan["frames"][-1]["arms"]["left"]["target_pose"]
         )
+    _check_followup(config, calibration, offset, targets, session, plan, output, tmp_path)
     calibration["status"] = "failed"
     invalid = tmp_path / "invalid.json"
     bundle.write_new_json(invalid, calibration)
     with pytest.raises(ValueError, match="Unvalidated"):
         bundle.load_calibration(invalid, config)
+
+
+def _check_followup(config, calibration, offsets, targets, session, plan, dataset, tmp):
+    from telegrip.mocopi.dataset.cube_trial import simulate
+    from telegrip.mocopi.dataset.gripper_hardware import dataset_trajectory
+    from telegrip.mocopi.dataset.gripper_quality import rigid_check, sync_report
+
+    times, commands, evidence = dataset_trajectory(dataset, plan)
+    assert evidence["first_action_time_s"] == pytest.approx(1 / 30)
+    assert times[-1] == pytest.approx(3 / 30)
+    assert commands[-1, 15] == pytest.approx(plan["frames"][-1]["arms"]["left"]["joint_deg"][7])
+    with pytest.raises(ValueError, match="provenance"):
+        dataset_trajectory(dataset, {**plan, "fps": 15})
+    assert sync_report(session, 30)["passes"]
+    assert not sync_report(session, 120)["passes"]
+    independent = _raw_session(tmp / "independent", targets[1:] + targets[:1], offsets)
+    conditions = []
+    for name, raw, measured in (
+        ("neutral", session, targets),
+        ("changed grip", independent, targets[1:] + targets[:1]),
+    ):
+        conditions.append(
+            {
+                "name": name,
+                "session": raw.root.name,
+                "mocopi_sha256": bundle.digest(raw.root / "mocopi.jsonl"),
+                "side": "left",
+                "sensor_id": "left",
+                "mount_id": "fixture",
+                "measurement_basis": "synthetic independent pose",
+                "poses": [
+                    {
+                        "timestamp_s": i / 30,
+                        "world_tcp_pose": target["left"].tolist(),
+                        "robot_point_m": target["left"][:3, 3].tolist(),
+                    }
+                    for i, target in enumerate(measured)
+                ],
+            }
+        )
+    payload = {"max_position_m": 0.006, "max_orientation_deg": 1, "conditions": conditions}
+    checks = tmp / "rigidity.json"
+    bundle.write_new_json(checks, payload)
+    assert rigid_check(config, calibration, checks)["passes"]
+    conditions[1]["poses"][0]["world_tcp_pose"][0][3] += 0.02
+    moved = tmp / "rigidity-changed.json"
+    bundle.write_new_json(moved, payload)
+    assert not rigid_check(config, calibration, moved)["passes"]
+
+    table = {"name": "table", "center_m": [0.65, 0.65, 0.01], "half_size_m": [0.17, 0.17, 0.01]}
+    obstacles = tmp / "table.json"
+    bundle.write_new_json(obstacles, {"schema": "dual_scorpion.mocopi.obstacles.v1", "obstacles": [table]})
+    recipe = json.loads((tmp / "recipe.json").read_text())
+    recipe["sides"].pop("right")
+    single_recipe, single_calib = tmp / "single-recipe.json", tmp / "single-calibration.json"
+    bundle.write_new_json(single_recipe, recipe)
+    assert set(bundle.build_calibration(config, single_recipe, single_calib)["sides"]) == {"left"}
+    points = [(0.17, 0.04, 0.05), (0.20, 0.03, 0.07), (0.16, 0.07, 0.06)]
+    reference_frames = [{"left": pose(point), "right": targets[0]["right"]} for point in points]
+    single_raw = _raw_session(tmp / "single-raw", reference_frames + targets, offsets, active=("left",))
+    single_reference = tmp / "single-reference.json"
+    bundle.write_new_json(
+        single_reference,
+        {
+            "mocopi_sha256": bundle.digest(single_raw.root / "mocopi.jsonl"),
+            "points": [
+                {"side": "left", "timestamp_s": i / 30, "robot_point_m": point}
+                for i, point in enumerate(points)
+            ],
+        },
+    )
+    pipeline.run(
+        config,
+        single_raw.root,
+        single_calib,
+        tmp / "single-report",
+        fps=30,
+        gap=0.06,
+        reference=single_reference,
+        start=len(points) / 30,
+        end=(len(points) + len(targets) - 1) / 30,
+        obstacles=obstacles,
+        side="left",
+        park=[0] * 8,
+        output=tmp / "single-dataset",
+        repo_id="local/single",
+        mode=pipeline.COLLISION_IK,
+    )
+    single = pipeline.load_plan(tmp / "single-report/collision-aware.plan.json", config)
+    assert single["active_sides"] == ["left"]
+    assert all(row["arms"]["right"]["joint_deg"] == [0] * 8 for row in single["frames"])
+    assert pipeline.verify_dataset(tmp / "single-dataset")["frames"] == 3
+    profile = tmp / "cube.json"
+    bundle.write_new_json(
+        profile,
+        {
+            "table_name": "table",
+            "cube_start_xy_m": [0.65, 0.65],
+            "cube_goal_xy_m": [0.7, 0.65],
+            "cube_size_m": 0.03,
+            "cube_mass_kg": 0.02,
+            "surface_friction": 0.5,
+            "lift_height_m": 0.03,
+            "placement_tolerance_m": 0.015,
+            "settle_s": 0.2,
+        },
+    )
+    cube = simulate(config, single, profile, tmp / "cube-result")
+    assert cube["stable_release_on_table"] is True
+    assert cube["grasp_success"] is False and cube["place_success"] is False
+    assert cube["peak_cube_contact_normal_force_n"] > 0
 
 
 def _check_offline_preflight(config, plan, calibration, tmp_path, monkeypatch):

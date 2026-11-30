@@ -25,11 +25,13 @@ SO-101 の公式 follower も `gripper_frame_link` を固定側に設けてい�
 
 ## 校正順序
 
-1. 従来の Mocopi 初期校正をデバイス側で済ませます。左右のセンサー ID とマウントを記録し、Reset 後は新しい参照 ID を付けます。SLAM を使う場合は既存の head 校正と同じマップ・設定を使用します。
+1. 左右をラベルで確認し、センサーを従来の手首ベルト位置にしっかり固定します。人の手やセンサーに対する取手の前後・上下を写真に残し、作業中と同じ握り方を決めます。上腕モードを使用する場合は `mocopi-track mount-check` に従い上腕も装着します。スマホアプリで標準校正を完了し、SEND 開始後に `mocopi-track mocopi-check --duration 10` で `skdf` と動作を確認します。センサー ID とマウント ID を記録し、Reset 後は新しい参照 ID を付けます。SLAM を使う場合は既存の head 校正と同じマップ・設定を使用します。
 2. グリッパーを閉じ、治具に固定し、机に垂直な姿勢から左右・前後・斜めへ傾けます。20～30秒は収録の目安です。左右それぞれで fit と validation を別々に収録します。ブレや滑りが確認できたテイクはクリップせず取り直します。
 3. Rotation はキー付き治具で完全な向きが分かる複数姿勢を用意します。各位置の `source_pose` を `human-gripper-pose-at` で出し、同じ World で独立測定した TCP の `world_tcp_pose` を記録します。fit は3姿勢以上、validation は2姿勢以上です。行列または `[x_m,y_m,z_m,qx,qy,qz,qw]` で指定します。垂直だけではヨーは確定しません。
 4. World 登録では3点以上の非共線な基準点を使用します。6～9点と高さ違いの点が利用しやすい構成です。Base の XYZ 実測値と、その点へ TCP を合わせた推定手首姿勢を記録します。別の点を validation に使います。左右の観測を同じ Base 座標に登録します。Kabsch は反射なしの剛体変換を推定し、寸法スケールは推定しません。
 5. 左右のモーター設定と範囲を既存の `lerobot-setup-motors`、`lerobot-calibrate` で完了します。開閉端と中間の複数点で、HumanGripper 生カウント、物理開口角、Robot CAD の同じ物理開口に対応する角度を実測します。角度表とは別の2点以上を validation に使います。両側で表と物理可動域を独立に測ります。
+6. レシピを書き、`human-gripper-calibrate` の結果を `human-gripper-check-calibration` で読み直します。Pivot の P95・再現性、姿勢の最大誤差、World の独立点残差、開閉の角度確認を左右別に読みます。片腕だけを先に試す場合は、収録・レシピの両方に対象側だけを残します。
+7. 装着を維持したまま、握り替え、手首の屈伸、時間経過、同じマウントの再装着を別々に収録します。各条件でキー付き治具を使って複数の姿勢を独立計測し、World 登録に使わなかった机上点で Base XYZ の絶対誤差も測ります。実体センサーをグリッパー本体に移す場合は別のマウント ID を付け、装着と Skeleton 推定を最初から検証します。
 
 ```bash
 source .venv/bin/activate
@@ -50,5 +52,16 @@ mocopi-dataset human-gripper-check-calibration --calibration outputs/mocopi/hg-c
 設定のひな型は [human_gripper_calibration.example.yaml](../config/mocopi/human_gripper_calibration.example.yaml) にあります。パスはレシピファイルの位置が基準です。右側でも別の fit/validation を採取します。`human_calibration_sha256` は対象の `HumanGripper_L.json` または `HumanGripper_R.json` の `sha256sum` です。点の測定根拠、治具とマウントの写真・測定表の参照もレシピと一緒に保存します。
 
 Pivot は `[R_i, -I] [d,c]^T = -p_i` の最小二乗法を使用します。ランク6、特異値、条件数、二軸以上の回転分布、外れ値の比率、別テイクの P95 と offset 再現性を判定します。既定の外れ値閾値は10 mm、独立検証は15 mmです。指先の作業に必要な許容値を測定条件より先に決め、レシピへ記録します。Rotation を推定した後で `d_TCP = d_fixture − R_source_tcp @ p_tcp_fixture` を適用します。補正なしと、指定した場合は CAD の補正も同じ保持データで比較します。
+
+## 推定手首と固定 TCP が剛体として扱えるかを確認する
+
+固定点 Pivot だけでは姿勢まわりの変化や握り替え後の再現性を確認できません。`RIGIDITY_MEASUREMENTS` JSON に `max_position_m`、`max_orientation_deg`、`conditions` を用意します。対象側ごとに別々の収録を最低2条件用意します。各条件には `name`、`side`、`session`（JSON からの相対パス）、`mocopi_sha256`、`sensor_id`、`mount_id`、`measurement_basis`、`poses` を記録します。`poses` には最低3時刻の `timestamp_s`、治具や独立トラッカーから測った `world_tcp_pose` を入れます。登録に使わなかった点の `robot_point_m` があれば同じ行に入れ、異なる高さと姿勢も含めます。各 World 姿勢は同じマップのもので、校正済み手首から逆算した値は独立測定になりません。
+
+```bash
+mocopi-dataset human-gripper-evaluate-rigidity --calibration "$CALIBRATION" \
+  --measurements "$RIGIDITY_MEASUREMENTS" --output "$RUN/rigidity.json"
+```
+
+結果には条件別の見かけの並進・回転オフセットと、保存済み剛体変換からの最大誤差・P95、独立 Base 点の誤差が出ます。`passes: false` の条件で収録する場合は、手首の屈伸やマウントのずれを切り分けてから同じ条件で再測定します。
 
 同じ治具から再取り付けや時間経過を含む保持データを追加採取します。推定が変わる場合はマウントのずれ、手首推定、World のドリフトを確認します。Mocopi のリセットや SLAM マップの変更には新しい登録を用意します。固定カメラの AprilTag を追加する場合は、intrinsics、Camera-to-World と Tag-to-TCP を独立に校正し、同一の評価点・動作で比較します。タグ補正は今回の実装には含めていません。

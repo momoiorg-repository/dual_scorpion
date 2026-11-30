@@ -42,3 +42,11 @@ lelab --no-open
 同期元のサンプル番号と時刻、World 座標、開閉角、目標 TCP、FK、接触と失敗を `*.plan.json` に残します。Dataset の `observation.state` は同時刻の MuJoCo 関節値、`action` は次フレームの関節目標で、両方とも右7関節・右グリッパー・左7関節・左グリッパーの CAD 度です。カメラ映像は収録の実画像です。メタデータに校正 ID と合成 State の出所を保存します。ACT や VLA に使用する前に目的の画像キーとモデルの入出力次元を確認してください。実機へ出力する場合は実測した関節・グリッパーの変換と状態の単位一致が必要です。
 
 LeLab で開くには [LeLab のローカルデータ読み込み](LELAB_INTEGRATION.md) に従って別名でキャッシュの `local/` に配置します。エピソードで `action` と `observation.state` を切り替え、時刻・単位と各チャンネルの凡例を確認できます。従来 Mocopi の収録、`convert`、`build-robot` は [MOCOPI_DATASET_GUIDE.md](../MOCOPI_DATASET_GUIDE.md) の経路を使います。
+
+## 30 Hz の同期品質
+
+`human-gripper-sync-report` は旧 raw も読み、指定区間の出力時刻ごとにカメラ最近傍、Pose と開閉の補間区間、欠損を数えます。30 Hz の変換では全カメラの P95 18.33 ms、最大26.67 ms、隣接取得間隔60 ms、再利用率10%を上限とし、Mocopi・SLAM・開閉は `--max-sync-s` を超える補間区間を拒否します。開閉の読取遅延の上限も検査します。出力フォルダーの `sync.json` を確認してください。短い欠測を含む場合でも長い区間の間引きや静止画の無制限再利用は行いません。
+
+HumanGripper 付きの head 収録では JPEG エンコードと保存を別スレッドに移しました。保存が8フレーム分以上滞留した場合は、その収録を中断して取り直します。OpenCV の取得完了時刻と Mocopi UDP の PC 受信時刻を使うため、露光から受信までの遅延は同じ時計で測った外部イベントで別に測定します。30 fps 設定でも実効レートが足りない場合は照明、露出、USB 帯域やカメラの対応モードを順に確認し、同じタスク区間で品質を再測定します。
+
+片腕モードは `--side left|right` と `--park-deg` を使います。Dataset の16関節スキーマは維持し、駐機側の角度を固定します。開閉センサーの `observation.gripper.*` に保存するのは収録した側だけです。[片腕 Quick Start](human_gripper_quickstart.md)

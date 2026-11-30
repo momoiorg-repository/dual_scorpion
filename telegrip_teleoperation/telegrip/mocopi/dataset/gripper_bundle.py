@@ -162,11 +162,10 @@ def build_calibration(config, recipe_path, output):
     evidence = recipe["evidence"]
     if evidence not in ("real", "fake") or not epoch.get("reference_id"):
         raise ValueError("A recipe must declare its world epoch and real/fake evidence")
-    if set(recipe["sides"]) != set(SIDES):
-        raise ValueError("Provide independent left and right calibration evidence")
+    if not recipe["sides"] or not set(recipe["sides"]) <= set(SIDES):
+        raise ValueError("Provide calibration evidence for the active left and/or right side")
     sides = {}
-    for side in SIDES:
-        data = recipe["sides"][side]
+    for side, data in recipe["sides"].items():
         for key in ("sensor_id", "mount_id", "fixture_tcp_evidence"):
             if not isinstance(data[key], str) or not data[key].strip():
                 raise ValueError(f"{side}: missing {key}")
@@ -243,12 +242,13 @@ def load_calibration(path, config):
         or value.get("status") != "validated"
         or expected != signature(value)
         or value.get("robot") != model_identity(config)
-        or set(value.get("sides", {})) != set(SIDES)
+        or not value.get("sides")
+        or not set(value["sides"]) <= set(SIDES)
     ):
         raise ValueError("Unvalidated or mismatched HumanGripper calibration")
     validate_pose(value["robot_from_world"])
-    for side in SIDES:
-        validate_pose(value["sides"][side]["source_from_tcp"])
+    for profile in value["sides"].values():
+        validate_pose(profile["source_from_tcp"])
     value["calibration_id"] = expected
     return value
 
@@ -258,5 +258,5 @@ def absolute_targets(bones, bundle):
         side: validate_pose(
             bundle["robot_from_world"] @ bones[BONES[side]] @ bundle["sides"][side]["source_from_tcp"]
         )
-        for side in SIDES
+        for side in bundle["sides"]
     }

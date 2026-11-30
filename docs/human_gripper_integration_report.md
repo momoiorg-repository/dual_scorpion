@@ -1,5 +1,7 @@
 # HumanGripper 統合の検証結果
 
+衝突回避、片腕 Cube シミュレーション、同期開閉の実機経路の更新は [実機評価準備の検証記録](human_gripper_followup_report.md) を参照してください。
+
 作業対象は `dev_mocopi_convert_dataset` です。基点は `9f5f651cf0c6fadb60d4a8924c46e19dbc511541` で、開始時から存在したカメラモデル、ドキュメント、実機関連の作業ツリーの変更を保持しています。
 
 | 確認項目 | 状態 | 根拠 |

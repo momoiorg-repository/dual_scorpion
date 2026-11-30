@@ -1,17 +1,38 @@
 # 実機再生の事前検証と Cube Pick & Place の評価
 
-校正済み実収録、作業台の障害物、検証済み左右関節マッピング、実機に対応する LeRobot モーター校正、実測したグリッパー対応表を準備します。事前検証は既存の実機向け関節マッピングを読み、モーター校正上の限界と設定限界、速度、補間区間の MuJoCo 接触を確認します。グリッパーは CAD 度でなく、実測した Robot の CAD 度と follower の正規化値の曲線から換算します。
+## オフラインの事前検証
+
+校正済み実収録、実測した作業台、検証済み左右 Arm Mapping と LeRobot follower 校正、およびグリッパー実測設定を準備します。[片腕 Quick Start](human_gripper_quickstart.md)
+
+[実機制限のひな型](../config/mocopi/human_gripper_live.example.yaml) に follower 校正ファイルの SHA-256 を記録します。左右の実機グリッパーで CAD 角度と正規化パーセントの対応、閉じる方向、安全な開閉端を測ります。閉じ端は破損・噛み込みを避けられる位置を力計等で測定します。生の STS トルク上限・負荷・電流値は現場で測って設定し、実測根拠と停止方法を記録します。レジスタ値は物体への力の実測値と別に扱います。
 
 ```bash
-source .venv/bin/activate
 mocopi-dataset human-gripper-preflight \
-  --plan outputs/mocopi/reports/hg-cube-01/hand-6dof.plan.json \
-  --calibration outputs/mocopi/hg-calibration.json --mapping "$ARM_MAPPING" --robot-id "$ROBOT_ID" \
-  --gripper-limits "$MEASURED_GRIPPER_LIMITS" --max-arm-speed-deg-s "$ARM_SPEED" \
-  --max-gripper-speed-percent-s "$GRIPPER_SPEED" --output outputs/mocopi/reports/hg-cube-01-preflight.json
+  --dataset "$RUN/dataset" --plan "$PLAN" --calibration "$CALIBRATION" \
+  --mapping "$ARM_MAPPING" --robot-id "$ROBOT_ID" --gripper-limits "$MEASURED_GRIPPER_LIMITS" \
+  --max-arm-speed-deg-s "$ARM_SPEED" --max-gripper-speed-percent-s "$GRIPPER_SPEED" \
+  --speed-factor "$PLAYBACK_FACTOR" --cube-report "$RUN/cube/summary.json" --output "$RUN/preflight.json"
 ```
 
-`MEASURED_GRIPPER_LIMITS` YAML には実機校正 JSON の `calibration_sha256`、`sides.left/right` の各 `measurement_basis`、`cad_deg_to_follower_percent` の実測ペア、`safe_percent` の安全な下限・上限を記録します。開閉の限界と力は現場で決めます。既存の実機再生は従来のデータ形式・実測マッピング用です。新形式の同期開閉については、ここで得る follower 指令表と計画の照合は可能で、実機送信と停止・接触時の試験が残っています。HumanGripper の Dataset の値を実機再生コマンドへ直接渡さないでください。
+校正が既定の場所にない場合は、両コマンドに同じ `--calibration-dir` を追加します。事前検証はシリアルポートを開かず、Dataset の全16値と plan の照合、実測限界、再生速度での上限、0.5°以下で補間したモデル接触を確認します。Cube 試行で `place_success` が失敗した場合は事前検証も失敗になります。片腕の実機送信には同じ plan の合格した Cube 試行が必要です。
+
+## 操作者が許可した実機再生
+
+ロボットと作業台の配置、校正、有線の非常停止、負荷を支えられる始点を現場で確認します。操作者が実機を実測済みの開始姿勢の近くまで準備し、モーターが位置モードでその姿勢を保持していると確認してから実行します。片腕では駐機腕も実測済みの姿勢を保持している必要があります。開始前に両バスとモーター校正を読み、許容内の実測姿勢から短い補間を検証します。Cube を載せる前はシミュレーションと現場の確認を行い、落下やグリッパーが開いたときに周囲と接触しないように配置します。
+
+```bash
+mocopi-dataset human-gripper-replay-real \
+  --dataset "$RUN/dataset" --plan "$PLAN" --calibration "$CALIBRATION" \
+  --mapping "$ARM_MAPPING" --robot-id "$ROBOT_ID" --gripper-limits "$MEASURED_GRIPPER_LIMITS" \
+  --max-arm-speed-deg-s "$ARM_SPEED" --max-gripper-speed-percent-s "$GRIPPER_SPEED" \
+  --cube-report "$RUN/cube/summary.json" --reviewed-preflight "$RUN/preflight.json" \
+  --left-port "$LEFT_PORT" --right-port "$RIGHT_PORT" --control-hz "$CONTROL_HZ" \
+  --speed-factor "$PLAYBACK_FACTOR" --execute --confirm-robot "$ROBOT_ID" --output "$RUN/live.json"
+```
+
+`CONTROL_HZ` は両バスの応答に合わせて10〜60から選びます。`PLAYBACK_FACTOR` は0.1〜1で、事前検証と実機コマンドで同じ値にします。plan の0時点を始点とし、Dataset の行0の Action は1/fps時点に配置します。再生中は各バスで腕7関節とグリッパーをまとめて送信し、共通時刻、送信差、レジスタの読戻し、負荷・電流・追従、指令間の速度を監視します。異常時は後続フレームを中止し、通信できる動作腕で近傍の位置保持とグリッパートルク停止を試みます。通信を失ったモーターにはソフトウェアから停止が届かないため、現場の非常停止を使用してください。完走時は最終目標とトルク制限を保持し、物体の成否は操作者が測定します。
+
+Cube の MuJoCo 検証では力学的に自由な剛体、机、固定・可動 TPU パッドを使用し、0.1秒の対向接触と持ち上げ高さ、離して安定した最終位置を確認します。既定のシミュレーションでは CAD のロボット質量を重力補償します。実機のモーター応答、把持力、摩擦は現場の実測として別に記録します。
 
 ## 比較の手順
 

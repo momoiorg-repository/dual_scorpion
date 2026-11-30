@@ -1,0 +1,13 @@
+# Replace all null values with dimensions, poses and thresholds for the trial.
+# The named axis-aligned table must be in the plan's obstacle YAML.
+table_name: table
+cube_size_m: null
+cube_mass_kg: null
+cube_start_xy_m: [null, null]
+cube_start_yaw_deg: null
+cube_goal_xy_m: [null, null]
+surface_friction: null
+lift_height_m: null
+placement_tolerance_m: null
+settle_s: null
+robot_gravity_compensation: true

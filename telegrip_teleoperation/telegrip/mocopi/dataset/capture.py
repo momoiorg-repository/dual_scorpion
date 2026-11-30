@@ -5,7 +5,9 @@ import json
 import sys
 import threading
 import time
-from contextlib import ExitStack
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -410,7 +412,20 @@ def capture_session(
         metadata["recording_start_s"] = recording_start_s
         metadata["usable_end_s"] = usable_end_s
         previous_camera = -np.inf
-        with (output / "camera.jsonl").open("w", encoding="utf-8") as file:
+        writer_context = ThreadPoolExecutor(max_workers=1) if accessories is not None else nullcontext()
+        with (output / "camera.jsonl").open("w", encoding="utf-8") as file, writer_context as writer:
+            pending = deque()
+
+            def save_frame(image, jpeg, row):
+                name = row["file"]
+                if jpeg is not None:
+                    (output / name).write_bytes(jpeg)
+                elif not cv2.imwrite(str(output / name), image, [cv2.IMWRITE_JPEG_QUALITY, 95]):
+                    raise OSError(f"Failed to save camera frame {name}")
+                _json_line(file, row)
+
+            if writer:
+                metadata["camera"]["writer"] = "bounded_background_fifo"
             manual_deadline = None
             with QuitKeyWatcher(manual_stop):
                 while True:
@@ -442,17 +457,25 @@ def capture_session(
                         raise ValueError("Camera timestamps must increase")
                     name = f"images/{counts['camera_frames']:08d}.jpg"
                     jpeg = getattr(camera, "last_jpeg", None)
-                    if jpeg is not None:
-                        (output / name).write_bytes(jpeg)
-                    elif not cv2.imwrite(str(output / name), image, [cv2.IMWRITE_JPEG_QUALITY, 95]):
-                        raise OSError(f"Failed to save camera frame {name}")
                     source_frame_id = getattr(camera, "last_frame_id", counts["camera_frames"])
                     if source_frame_id is None:
                         raise ValueError("Head camera frame has no source frame id")
                     relative_stamp = stamp - origin
-                    _json_line(file, {"timestamp_s": relative_stamp, "file": name, "frame_id": source_frame_id})
+                    row = {"timestamp_s": relative_stamp, "file": name, "frame_id": source_frame_id}
+                    if writer:
+                        while pending and pending[0].done():
+                            pending.popleft().result()
+                        if len(pending) >= 8:
+                            raise RuntimeError("Head camera JPEG writer fell behind; capture discarded")
+                        pending.append(
+                            writer.submit(save_frame, image.copy() if jpeg is None else None, jpeg, row)
+                        )
+                    else:
+                        save_frame(image, jpeg, row)
                     previous_camera = stamp
                     counts["camera_frames"] += 1
+            for future in pending:
+                future.result()
         recording_end_s = time.monotonic() - origin
         metadata["recording_end_s"] = recording_end_s
         metadata["actual_recording_duration_s"] = recording_end_s - recording_start_s

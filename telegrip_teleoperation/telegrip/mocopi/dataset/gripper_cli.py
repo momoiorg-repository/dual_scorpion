@@ -1,6 +1,7 @@
 """CLI wiring for calibrated HumanGripper datasets."""
 
 import csv
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -44,21 +45,67 @@ def add_commands(sub):
         run.add_argument("--start-s", type=float)
         run.add_argument("--end-s", type=float)
         run.add_argument("--obstacles")
+        run.add_argument("--side", choices=tuple(BONES), help="Fit one arm and keep the other parked")
+        run.add_argument("--park-deg", type=float, nargs=8, metavar="DEG")
+        run.add_argument(
+            "--strict-sync",
+            action="store_true",
+            default=None,
+            help="Require cadence and offset checks at any FPS (automatic at 30 Hz)",
+        )
         if name == "human-gripper-build":
             run.add_argument("--output", required=True)
             run.add_argument("--repo-id", required=True)
-            run.add_argument("--ik-mode", choices=pipeline.IK_MODES, default="hand-6dof")
+            run.add_argument(
+                "--ik-mode", choices=(*pipeline.IK_MODES, pipeline.COLLISION_IK), default="hand-6dof"
+            )
+    for name, variables, description in (
+        ("human-gripper-audit-contacts", ("archive", "output"), "Recompute and visualize archived contacts"),
+        (
+            "human-gripper-evaluate-rigidity",
+            ("calibration", "measurements", "output"),
+            "Compare wrist-to-TCP offsets across independent fixture conditions",
+        ),
+        (
+            "human-gripper-simulate-cube",
+            ("plan", "scene", "output"),
+            "Evaluate dynamic grasp, lift and placement",
+        ),
+    ):
+        command = sub.add_parser(name, help=description)
+        for option in variables:
+            command.add_argument(f"--{option}", required=True)
+    sync = sub.add_parser(
+        "human-gripper-sync-report", help="Audit synchronization on a target timestamp grid"
+    )
+    sync.add_argument("--input", required=True)
+    sync.add_argument("--output", required=True)
+    sync.add_argument("--fps", type=int, default=30)
+    sync.add_argument("--start-s", type=float)
+    sync.add_argument("--end-s", type=float)
+    sync.add_argument("--max-sync-s", type=float, default=0.06)
     playback = sub.add_parser("human-gripper-replay-sim", help="Reproduce a saved 16-DoF plan in MuJoCo")
     playback.add_argument("--plan", required=True)
     playback.add_argument("--gui", action="store_true")
     hardware = sub.add_parser(
         "human-gripper-preflight", help="Check a prospective real replay offline without connecting"
     )
-    for option in ("plan", "calibration", "mapping", "robot-id", "gripper-limits", "output"):
-        hardware.add_argument(f"--{option}", required=True)
-    hardware.add_argument("--calibration-dir")
-    hardware.add_argument("--max-arm-speed-deg-s", type=float, required=True)
-    hardware.add_argument("--max-gripper-speed-percent-s", type=float, required=True)
+    live = sub.add_parser(
+        "human-gripper-replay-real", help="Replay a reviewed 16-channel dataset on hardware"
+    )
+    for entry in (hardware, live):
+        for option in ("plan", "calibration", "mapping", "robot-id", "gripper-limits", "output"):
+            entry.add_argument(f"--{option}", required=True)
+        entry.add_argument("--calibration-dir")
+        entry.add_argument("--max-arm-speed-deg-s", type=float, required=True)
+        entry.add_argument("--max-gripper-speed-percent-s", type=float, required=True)
+        entry.add_argument("--dataset", required=entry is live)
+        entry.add_argument("--cube-report")
+        entry.add_argument("--speed-factor", type=float, default=None, required=entry is live)
+    for option in ("left-port", "right-port", "reviewed-preflight", "confirm-robot"):
+        live.add_argument(f"--{option}", required=True)
+    live.add_argument("--execute", action="store_true")
+    live.add_argument("--control-hz", type=int, required=True)
     evaluation = sub.add_parser(
         "human-gripper-evaluate-trials", help="Summarize measured pick-and-place trial records"
     )
@@ -148,11 +195,83 @@ def dispatch(args, config):
             output=getattr(args, "output", None),
             repo_id=getattr(args, "repo_id", None),
             compare=command == "human-gripper-compare-ik",
+            side=args.side,
+            park=args.park_deg,
+            strict_sync=args.strict_sync,
         )
+    if command == "human-gripper-audit-contacts":
+        from .contact_audit import audit
+
+        return audit(config, args.archive, args.output)
+    if command == "human-gripper-simulate-cube":
+        from .cube_trial import simulate
+
+        return simulate(config, pipeline.load_plan(args.plan, config), args.scene, args.output)
+    if command == "human-gripper-sync-report":
+        from .gripper_quality import sync_report
+
+        result = sync_report(
+            Session(args.input), args.fps, args.start_s, args.end_s, max_gap_s=args.max_sync_s
+        )
+        bundle.write_new_json(args.output, result)
+        return result
+    if command == "human-gripper-evaluate-rigidity":
+        from .gripper_quality import rigid_check
+
+        result = rigid_check(config, bundle.load_calibration(args.calibration, config), args.measurements)
+        bundle.write_new_json(args.output, result)
+        return result
     if command == "human-gripper-replay-sim":
         return pipeline.replay(config, pipeline.load_plan(args.plan, config), gui=args.gui)
     if command == "human-gripper-evaluate-trials":
         result = evaluate_trials(args.trials)
+    elif args.dataset:
+        from . import gripper_hardware
+
+        live = command == "human-gripper-replay-real"
+        if live and (not args.execute or args.confirm_robot != args.robot_id):
+            raise ValueError("Hardware replay requires --execute and --confirm-robot equal to --robot-id")
+        plan = pipeline.load_plan(args.plan, config)
+        calibration = bundle.load_calibration(args.calibration, config)
+        result = gripper_hardware.prepare(
+            config,
+            plan,
+            calibration,
+            args.dataset,
+            args.mapping,
+            args.robot_id,
+            args.calibration_dir,
+            args.gripper_limits,
+            speed_deg_s=args.max_arm_speed_deg_s,
+            gripper_speed_s=args.max_gripper_speed_percent_s,
+            cube_report=args.cube_report,
+            speed_factor=args.speed_factor if args.speed_factor is not None else 1.0,
+        )
+        if live:
+            path = Path(args.output)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("x", encoding="utf-8") as log:
+                try:
+                    result = gripper_hardware.execute(
+                        config,
+                        plan,
+                        result,
+                        args.reviewed_preflight,
+                        args.mapping,
+                        args.gripper_limits,
+                        args.robot_id,
+                        args.calibration_dir,
+                        args.left_port,
+                        args.right_port,
+                        speed_factor=args.speed_factor,
+                        control_hz=args.control_hz,
+                    )
+                except (ValueError, RuntimeError, OSError) as exc:
+                    result = {"status": "rejected", "reason": str(exc)}
+                json.dump(result, log, indent=2, allow_nan=False)
+            if result["status"] != "completed":
+                raise RuntimeError(f"Replay {result['status']}. Details: {path}")
+            return result
     else:
         result = pipeline.preflight(
             config,
@@ -164,6 +283,7 @@ def dispatch(args, config):
             args.gripper_limits,
             speed_deg_s=args.max_arm_speed_deg_s,
             gripper_speed_s=args.max_gripper_speed_percent_s,
+            speed_factor=args.speed_factor if args.speed_factor is not None else 1.0,
         )
     bundle.write_new_json(args.output, result)
     return result

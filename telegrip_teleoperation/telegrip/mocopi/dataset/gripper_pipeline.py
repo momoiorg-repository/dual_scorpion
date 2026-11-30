@@ -14,6 +14,7 @@ from ..full_mujoco import FullMujocoSimulation
 from ..obstacles import load_obstacles
 from ..posture import ArmPostureRetarget
 from . import gripper_bundle as bundle
+from .contact_ik import ContactIK, contact_details, swept_contact
 from .gripper_calibration import BONES, SIDES, errors, interval, map_gripper
 from .replay import _align_initial_targets
 from .session import POSE_BONES, STATE_NAMES, Session, _read_rows, nearest_index, pose_vectors
@@ -21,6 +22,7 @@ from .session import POSE_BONES, STATE_NAMES, Session, _read_rows, nearest_index
 DATASET_SCHEMA = "dual_scorpion.human_gripper.dataset.v1"
 PLAN_SCHEMA = "dual_scorpion.human_gripper.plan.v1"
 IK_MODES = ("default", "position-only", "hand-6dof", "hand-6dof-upper-arm")
+COLLISION_IK = "collision-aware"
 ROBOT_ORDER = ("right", "left")
 JOINTS = [
     name
@@ -89,7 +91,7 @@ def _camera_at(root, rows, stamps, when, gap):
     return {"file": rows[index]["file"], "time_s": float(stamp), "index": index}
 
 
-def synchronize(session, calibration, config, *, fps, gap, start=None, end=None):
+def synchronize(session, calibration, config, *, fps, gap, start=None, end=None, active=SIDES):
     if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(gap) or gap <= 0:
         raise ValueError("FPS must be 1..120 and the synchronization tolerance must be positive")
     if not session.meta.get("gripper_recorded") or "accessories" not in session.meta:
@@ -101,7 +103,7 @@ def synchronize(session, calibration, config, *, fps, gap, start=None, end=None)
         raise ValueError("Capture and calibration world epoch or evidence do not match")
     bundle.check_sequence(session.motion)
     grippers = {}
-    for side in SIDES:
+    for side in active:
         profile = calibration["sides"][side]
         name = f"gripper_{side}"
         meta = session.meta["accessories"][name]
@@ -181,32 +183,54 @@ def _preview_angles(sim, joints):
     return result
 
 
-def make_plan(config, samples, calibration, *, fps, mode, obstacles=None):
+def make_plan(config, samples, calibration, *, fps, mode, obstacles=None, active=SIDES, park=None):
+    base_mode = "hand-6dof-upper-arm" if mode == COLLISION_IK else mode
     robot = {
         **config["robot"],
         "fixed_gripper_tcp": True,
-        "ik_mode": mode,
+        "ik_mode": base_mode,
         "start_pose": config["robot"].get("retarget_start_pose", config["robot"]["start_pose"]),
         "max_joint_step_deg": config["robot"].get("preview_max_joint_step_deg", 20.0),
     }
     sim = FullMujocoSimulation(robot, gui=False, obstacles=obstacles)
     frames, posture_maps = [], {}
+    inactive = set(SIDES) - set(active)
+    parked = {side: np.asarray(park, dtype=float) for side in inactive}
+    parked_targets = {}
+    for side, q in parked.items():
+        p, r = sim.arms[side].solver.fk_solver.compute(q)
+        target = np.eye(4)
+        target[:3, 3], target[:3, :3] = p, Rotation.from_quat(r).as_matrix()
+        parked_targets[side] = target
+    refiner = (
+        ContactIK(
+            sim,
+            robot["position_tolerance_m"],
+            robot.get("ik_orientation_tolerance_deg", 15),
+            robot["max_joint_step_deg"],
+            active,
+        )
+        if mode == COLLISION_IK
+        else None
+    )
+    previous = None
     try:
         for sample in samples:
             bones = sample["bones"]
-            target = bundle.absolute_targets(bones, calibration)
+            target = {**bundle.absolute_targets(bones, calibration), **parked_targets}
             begin = time.perf_counter()
             if sample["index"] == 0:
                 for arm in sim.arms.values():
-                    if mode == "hand-6dof-upper-arm":
+                    if base_mode == "hand-6dof-upper-arm":
                         arm.posture_optional = True
                 aligned = _align_initial_targets(sim, target)
                 for arm in sim.arms.values():
-                    if mode == "hand-6dof-upper-arm":
+                    if base_mode == "hand-6dof-upper-arm":
                         arm.posture_optional = False
                         arm.posture_solver = None
-                if mode in ("hand-6dof-upper-arm", "default"):
-                    for side, (shoulder, elbow) in LANDMARKS.items():
+                if base_mode in ("hand-6dof-upper-arm", "default"):
+                    for side in active:
+                        shoulder, elbow = LANDMARKS[side]
                         arm = sim.arms[side]
                         posture_maps[side] = ArmPostureRetarget(
                             bones[shoulder],
@@ -224,10 +248,21 @@ def make_plan(config, samples, calibration, *, fps, mode, obstacles=None):
             ik_time_s = time.perf_counter() - begin
             joints = {
                 side: [*sim.arms[side].last_valid_target[:7], sample["grippers"][side]["joint_deg"]]
-                for side in SIDES
+                for side in active
             }
+            joints.update(parked)
+            refinement = None
+            if refiner:
+                joints, refinement = refiner.refine(joints, target, {s: p.elbow for s, p in posture.items()})
+                if refinement["accepted"]:
+                    for side in active:
+                        sim.arms[side].last_valid_target = np.r_[joints[side][:7], 0.0]
+            sweep = swept_contact(sim, previous, joints) if previous is not None else None
+            previous = joints
             actual = _preview_angles(sim, joints)
-            collision = sim.collision_report()
+            hits = contact_details(sim)
+            collision = {"count": len(hits), "contacts": hits}
+            ik_time_s = time.perf_counter() - begin
             arms = {}
             for side in SIDES:
                 arm = sim.arms[side]
@@ -252,11 +287,18 @@ def make_plan(config, samples, calibration, *, fps, mode, obstacles=None):
                     )
                 )
                 arms[side] = {
-                    "valid": bool(arm.valid and (aligned or sample["index"] > 0)),
-                    "ik_status": arm.status,
+                    "valid": bool(
+                        side in inactive
+                        or (
+                            refinement["accepted"]
+                            if refinement is not None
+                            else arm.valid and (aligned or sample["index"] > 0)
+                        )
+                    ),
+                    "ik_status": "parked" if side in inactive else arm.status,
                     "failure_kind": getattr(arm, "last_solve", {}).get("failure_kind"),
                     "workspace_clamped": bool(arm.solver.last_solve_info.get("workspace_clamped")),
-                    "joint_deg": joints[side],
+                    "joint_deg": np.asarray(joints[side]).tolist(),
                     "target_pose": desired.tolist(),
                     "fk_pose": actual[side].tolist(),
                     "position_error_m": float(np.linalg.norm(actual[side][:3] - desired[:3])),
@@ -270,6 +312,8 @@ def make_plan(config, samples, calibration, *, fps, mode, obstacles=None):
                     "world_bones": {key: value.tolist() for key, value in bones.items()},
                     "arms": arms,
                     "collision": collision,
+                    "swept_contact": sweep,
+                    "collision_ik": refinement,
                     "ik_time_s": ik_time_s,
                 }
             )
@@ -280,9 +324,12 @@ def make_plan(config, samples, calibration, *, fps, mode, obstacles=None):
             "calibration_id": calibration["calibration_id"],
             "robot": calibration["robot"],
             "obstacles": sim.obstacles,
+            "active_sides": list(active),
             "frames": frames,
         }
     finally:
+        if refiner:
+            refiner.close()
         sim.close()
 
 
@@ -291,6 +338,7 @@ def plan_metrics(plan):
     summary = {
         "samples": len(frames),
         "collision_frames": sum(row["collision"]["count"] > 0 for row in frames),
+        "swept_collision_segments": sum(bool(row.get("swept_contact")) for row in frames),
         "ik_time_ms": errors([row["ik_time_s"] * 1000 for row in frames[1:]]),
         "arms": {},
     }
@@ -326,6 +374,10 @@ def _blocking_reasons(plan, config):
     for frame in plan["frames"]:
         if frame["collision"]["count"]:
             reasons.append({"frame": frame["index"], "reason": "modeled contact"})
+        if frame.get("swept_contact"):
+            reasons.append({"frame": frame["index"], "reason": "interpolated modeled contact"})
+        if frame.get("collision_ik") and not frame["collision_ik"]["accepted"]:
+            reasons.append({"frame": frame["index"], "reason": frame["collision_ik"]["reason"]})
         for side, arm in frame["arms"].items():
             if (
                 not arm["valid"]
@@ -371,14 +423,15 @@ def _write_staged_dataset(session, plan, root, repo_id, calibration):
         }
         for name, info in cameras.items()
     }
+    recorded_sides = [s for s in ROBOT_ORDER if s in plan.get("active_sides", SIDES)]
     for key, names in (
         ("action", JOINTS),
         ("observation.state", JOINTS),
         ("observation.mocopi.raw_state", STATE_NAMES),
         ("observation.robot.target_pose", POSE_NAMES),
         ("observation.robot.tcp_pose", POSE_NAMES),
-        ("observation.gripper.angle_deg", ["right", "left"]),
-        ("observation.gripper.count", ["right", "left"]),
+        ("observation.gripper.angle_deg", recorded_sides),
+        ("observation.gripper.count", recorded_sides),
     ):
         features[key] = {"dtype": "float32", "shape": (len(names),), "names": names}
     features["observation.capture.time_s"] = {"dtype": "float64", "shape": (1,), "names": None}
@@ -422,10 +475,10 @@ def _write_staged_dataset(session, plan, root, repo_id, calibration):
                         [current["arms"][s]["fk_pose"] for s in ROBOT_ORDER]
                     ).astype(np.float32),
                     "observation.gripper.angle_deg": np.asarray(
-                        [current["grippers"][s]["physical_deg"] for s in ROBOT_ORDER], dtype=np.float32
+                        [current["grippers"][s]["physical_deg"] for s in recorded_sides], dtype=np.float32
                     ),
                     "observation.gripper.count": np.asarray(
-                        [current["grippers"][s]["count"] for s in ROBOT_ORDER], dtype=np.float32
+                        [current["grippers"][s]["count"] for s in recorded_sides], dtype=np.float32
                     ),
                     "observation.capture.time_s": np.asarray([current["source_time_s"]], dtype=np.float64),
                 }
@@ -446,6 +499,7 @@ def _write_staged_dataset(session, plan, root, repo_id, calibration):
         "full_plan_sha256": bundle.signature(plan),
         "state_action_names": JOINTS,
         "gripper_recorded": True,
+        "active_sides": recorded_sides,
         "world": calibration["world"],
         "contact_dynamics_verified": False,
     }
@@ -469,6 +523,9 @@ def run(
     output=None,
     repo_id=None,
     compare=False,
+    side=None,
+    park=None,
+    strict_sync=None,
 ):
     session = Session(raw)
     calibration = bundle.load_calibration(calibration_path, config)
@@ -477,16 +534,37 @@ def run(
         or bundle.world_context(session) != calibration["world"]
     ):
         raise ValueError("Capture and calibration have different evidence or reference")
+    active = SIDES if side is None else (side,)
+    if set(active) - calibration["sides"].keys():
+        raise ValueError("Calibrate each active arm or select the calibrated arm with --side")
+    if side is not None and (
+        np.shape(park) != (8,) or not np.isfinite(park).all() or np.max(np.abs(park)) > 180
+    ):
+        raise ValueError("A single-arm episode requires eight finite inactive-arm CAD degrees in --park-deg")
+    if side is None and park is not None:
+        raise ValueError("--park-deg requires --side")
     verification = _verify_reference(session, calibration, reference, config)
-    samples = list(synchronize(session, calibration, config, fps=fps, gap=gap, start=start, end=end))
     directory = Path(report_dir)
     if output is not None and Path(output).exists():
         raise FileExistsError(f"Dataset output already exists: {output}")
     directory.mkdir(parents=True, exist_ok=False)
+    from .gripper_quality import sync_report
+
+    quality = sync_report(session, fps, start, end, max_gap_s=gap)
+    bundle.write_new_json(directory / "sync.json", quality)
+    if (fps == 30 if strict_sync is None else strict_sync) and not quality["passes"]:
+        raise ValueError(
+            "Synchronization quality failed. Inspect sync.json and reacquire or lower the dataset FPS."
+        )
+    samples = list(
+        synchronize(session, calibration, config, fps=fps, gap=gap, start=start, end=end, active=active)
+    )
     scene = [] if obstacles is None else load_obstacles(obstacles)
     reports = {}
-    for name in IK_MODES if compare else (mode,):
-        plan = make_plan(config, samples, calibration, fps=fps, mode=name, obstacles=scene)
+    for name in (*IK_MODES, COLLISION_IK) if compare else (mode,):
+        plan = make_plan(
+            config, samples, calibration, fps=fps, mode=name, obstacles=scene, active=active, park=park
+        )
         metrics = plan_metrics(plan)
         rejected = _blocking_reasons(plan, config)
         plan.update(
@@ -495,6 +573,7 @@ def run(
                 "session_reference": verification,
                 "blocking_reasons": rejected,
                 "evidence": calibration["evidence"],
+                "sync_quality": quality,
             }
         )
         bundle.write_new_json(directory / f"{name}.plan.json", plan)
@@ -513,6 +592,7 @@ def run(
                 **report["arms"],
                 "both": {
                     "collision_rate": report["collision_rate"],
+                    "swept_collision_segments": report["swept_collision_segments"],
                     "ik_time_ms": report["ik_time_ms"],
                     "blocking_frames": report["blocking_frames"],
                 },
@@ -577,7 +657,7 @@ def replay(config, plan, *, gui=False):
                     for s in SIDES
                 )
             )
-            collisions += bool(sim.collision_report()["count"])
+            collisions += bool(contact_details(sim))
             if sim.viewer:
                 sim.viewer.sync()
                 time.sleep(1 / plan["fps"])
@@ -650,6 +730,7 @@ def preflight(
     *,
     speed_deg_s,
     gripper_speed_s,
+    speed_factor=1.0,
 ):
     """Offline calibrated-range, slew and geometry report using the real follower convention."""
     import yaml
@@ -671,7 +752,11 @@ def preflight(
         or _blocking_reasons(plan, config)
     ):
         raise ValueError("Physical preflight requires a passing plan and its validated real calibration")
-    if not np.isfinite([speed_deg_s, gripper_speed_s]).all() or min(speed_deg_s, gripper_speed_s) <= 0:
+    if (
+        not np.isfinite([speed_deg_s, gripper_speed_s, speed_factor]).all()
+        or min(speed_deg_s, gripper_speed_s) <= 0
+        or not 0.1 <= speed_factor <= 1.0
+    ):
         raise ValueError("Preflight speed limits must be finite and positive")
     if not plan["obstacles"]:
         raise ValueError("Add the measured static workcell to the plan before physical preflight")
@@ -710,7 +795,9 @@ def preflight(
             {s: [*mapped[s], _interpolate(curves[s], frame["arms"][s]["joint_deg"][7])] for s in SIDES}
         )
     for side in SIDES:
-        speed = np.abs(np.diff(np.asarray([row[side] for row in native]), axis=0)) * plan["fps"]
+        speed = (
+            np.abs(np.diff(np.asarray([row[side] for row in native]), axis=0)) * plan["fps"] * speed_factor
+        )
         if speed[:, :7].max() > speed_deg_s or speed[:, 7].max() > gripper_speed_s:
             issues.append({"side": side, "reason": "measured speed limit exceeded"})
     sim = FullMujocoSimulation(
@@ -720,14 +807,8 @@ def preflight(
         # Also check configurations between dataset samples at <=0.5° spacing.
         for i, pair in enumerate(zip(plan["frames"], plan["frames"][1:], strict=False)):
             a, b = ({side: np.asarray(row["arms"][side]["joint_deg"]) for side in SIDES} for row in pair)
-            n = max(1, int(np.ceil(max(np.abs(b[side] - a[side]).max() for side in SIDES) / 0.5)))
-            for step in range(n + 1):
-                _preview_angles(sim, {side: a[side] + (b[side] - a[side]) * step / n for side in SIDES})
-                if sim.collision_report()["count"]:
-                    issues.append(
-                        {"frame": i, "fraction": step / n, "reason": "interpolated modeled contact"}
-                    )
-                    break
+            if hit := swept_contact(sim, a, b):
+                issues.append({"frame": i, "reason": "interpolated modeled contact", **hit})
     finally:
         sim.close()
     return {

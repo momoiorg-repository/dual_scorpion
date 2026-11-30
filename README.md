@@ -382,8 +382,26 @@ Apache License 2.0 (see `LICENSE`). Use the assets freely within the terms, and 
 
 ワークスペースのインストール後、仮想環境を有効にすると `mocopi-dataset --help` と `mocopi-track --help` を直接実行できます。左右の単体モーターには `lerobot-setup-motors` と `lerobot-calibrate` を使います。
 
+### 片腕 Cube Quick Start
+
+[引数付きの全コマンドと設定例](docs/human_gripper_quickstart.md)を順に実行します。
+
+1. 仮想環境を有効にし、`mocopi-track --help` と `mocopi-dataset --help` を確認する。
+2. スマホの Mocopi 標準校正と `human-gripper-calibrate` で片腕を校正する。
+3. `human-gripper-check-calibration` と `human-gripper-evaluate-rigidity` で独立測定の誤差を確認する。
+4. `capture --human-gripper` で収録し、`human-gripper-sync-report` で時刻品質を確認する。
+5. `human-gripper-build --side left --ik-mode collision-aware` で16チャンネルに変換する。
+6. `verify --dataset` で再読込する。
+7. `lelab --no-open` で画像と左右関節・開閉を表示する。
+8. `human-gripper-compare-ik` で従来4方式と衝突回避を比較する。
+9. `human-gripper-simulate-cube` で机、Cube、指の接触と持ち上げ・配置を確認する。
+10. `human-gripper-preflight` でモーター対応・速度・タイミング・補間中の接触を確認する。
+11. 現場で許可と停止手段を確認後、`human-gripper-replay-real` で再生する。
+12. 実測結果を CSV に記録し、`human-gripper-evaluate-trials` で成功数・試行数を集計する。
+
 - [固定 TCP と左右グリッパーの校正](docs/human_gripper_calibration.md)
 - [絶対 TCP 収録、LeRobot 変換、LeLab、MuJoCo 再生](docs/mocopi_pipeline.md)
 - [IK 方式の一括比較](docs/ik_comparison.md)
 - [実機再生のオフライン事前検証と Cube 評価](docs/real_robot_evaluation.md)
 - [実収録の再解析と統合の検証結果](docs/human_gripper_integration_report.md)
+- [衝突回避・30 Hz 同期・片腕 Cube の検証結果](docs/human_gripper_followup_report.md)

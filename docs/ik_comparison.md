@@ -16,3 +16,17 @@ mocopi-dataset human-gripper-compare-ik \
 ```
 
 前者は従来と同じ入力から CSV、JSON、PNG、SVG を出します。後者は校正済み同一入力をすべてのモードに通し、保存した全フレームの誤差・関節・計算時間・接触をモード別 JSON と CSV にまとめます。接触数はモデル化したワークセルでの FK 接触です。持ち上げ・把持力・物体の挙動は別の実験で測ります。
+
+## 接触の再監査と衝突回避
+
+`human-gripper-compare-ik` は絶対 TCP を同一入力で従来4方式と `collision-aware` に通し、フレーム中と補間区間の接触を別々に記録します。衝突回避では既存の上腕補助 6DoF IK を初期解にし、左右の関節をまとめて接触法線方向に補正します。TCP 並進・姿勢、肘の補助目標、直前の角度・速度からの差を同時に評価し、幾何・TCP の許容値や補間検査に失敗した計画は Dataset 出力と実機の事前検証で拒否されます。
+
+旧4方式のアーカイブと、同じアーカイブに接触補正を適用した結果は次のコマンドで再現できます。アーカイブを作成した設定と同じ MJCF を指定してください。
+
+```bash
+mocopi-dataset human-gripper-audit-contacts \
+  --archive outputs/ik_comparison/human-gripper-integration-baseline \
+  --output outputs/mocopi/reports/contact-audit-rerun
+```
+
+`contacts.csv` はフレーム、時刻、Link / Geom、ロボット Base の接触 XYZ、法線、符号付き距離・貫通量を含みます。`contact-frames.png` に各方式の最大貫通フレーム、`contact-timeline.png` に接触した全フレームを表示します。`summary.json` にコンパイル済み MJCF と URDF の16関節の整合性、対象の衝突メッシュ比較、補正後の TCP 誤差と関節速度・加速度・ジャークを保存します。モデル内の接触と実機の衝突可能性は別に判定します。
