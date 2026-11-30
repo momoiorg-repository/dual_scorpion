@@ -611,27 +611,27 @@
         0.17232716487021185,
         0.1137764486831826
       ],
-      "mass_kg": 0.3350908007469705,
+      "mass_kg": 0.34166116967892624,
       "com_m": [
-        0.002418410661876591,
-        0.025358286888343434,
-        0.0001455071287883719
+        0.0022556179794253044,
+        0.026541630384234176,
+        0.00014898297914378987
       ],
       "inertia": [
         [
-          8.425215369084124e-05,
-          1.431204058702576e-05,
-          1.141528392308716e-06
+          0.00010956624161437628,
+          1.76427442194856e-05,
+          1.1497732971178854e-06
         ],
         [
-          1.431204058702576e-05,
-          0.00011356172255869157,
-          -2.4742757366493645e-07
+          1.76427442194856e-05,
+          0.00011422632229595146,
+          -3.186254001804164e-07
         ],
         [
-          1.141528392308716e-06,
-          -2.4742757366493645e-07,
-          0.00013773488848817933
+          1.1497732971178854e-06,
+          -3.186254001804164e-07,
+          0.00016342225854594226
         ]
       ],
       "visual": "meshes/visual/r_link_7.stl",
@@ -649,12 +649,21 @@
         "meshes/collision/joint7_R_7.obj",
         "meshes/collision/joint7_R_8.obj",
         "meshes/collision/joint7_R_9.obj",
-        "meshes/collision/joint7_motor_case_R_0.obj"
+        "meshes/collision/joint7_motor_case_R_0.obj",
+        "meshes/collision/tpu_hex_gripp_link7_R_0.obj",
+        "meshes/collision/tpu_hex_gripp_link7_R_1.obj",
+        "meshes/collision/tpu_hex_gripp_link7_R_2.obj",
+        "meshes/collision/tpu_hex_gripp_link7_R_3.obj",
+        "meshes/collision/tpu_hex_gripp_link7_R_4.obj",
+        "meshes/collision/tpu_hex_gripp_link7_R_5.obj",
+        "meshes/collision/tpu_hex_gripp_link7_R_6.obj",
+        "meshes/collision/tpu_hex_gripp_link7_R_7.obj"
       ],
       "bodies": [
         "joint6_horn_drive_R",
         "joint7_motor_case_R",
-        "joint7_R"
+        "joint7_R",
+        "tpu_hex_gripp_link7_R"
       ],
       "display_transform_cm": [
         0.9999326254850086,
@@ -673,6 +682,9 @@
         0.0,
         0.0,
         1.0
+      ],
+      "additional_visuals": [
+        "meshes/visual/r_link_7_tpu_hex_gripp.stl"
       ]
     },
     {
@@ -682,27 +694,27 @@
         0.19701926160251507,
         0.13153234358873303
       ],
-      "mass_kg": 0.0360479390995609,
+      "mass_kg": 0.042618308031526234,
       "com_m": [
-        -0.0012800049889077347,
-        0.021369661912852972,
-        -0.01823345235715619
+        -0.0032929319430522854,
+        0.027821234211720804,
+        -0.01835595687244043
       ],
       "inertia": [
         [
-          2.4211781529455412e-05,
-          1.0397034854794929e-06,
-          -8.935577901734992e-08
+          3.486153496250703e-05,
+          4.102265226903231e-06,
+          -1.4785888701087827e-07
         ],
         [
-          1.0397034854794929e-06,
-          7.466207131648448e-06,
-          7.431651767764343e-07
+          4.102265226903231e-06,
+          8.619743018427313e-06,
+          9.277206115214814e-07
         ],
         [
-          -8.935577901734992e-08,
-          7.431651767764343e-07,
-          1.846013336313703e-05
+          -1.4785888701087827e-07,
+          9.277206115214814e-07,
+          2.9965465075369514e-05
         ]
       ],
       "visual": "meshes/visual/r_link_8.stl",
@@ -720,12 +732,21 @@
         "meshes/collision/joint8_EE_R_6.obj",
         "meshes/collision/joint8_EE_R_7.obj",
         "meshes/collision/joint8_EE_R_8.obj",
-        "meshes/collision/joint8_EE_R_9.obj"
+        "meshes/collision/joint8_EE_R_9.obj",
+        "meshes/collision/tpu_hex_gripp_link8_R_0.obj",
+        "meshes/collision/tpu_hex_gripp_link8_R_1.obj",
+        "meshes/collision/tpu_hex_gripp_link8_R_2.obj",
+        "meshes/collision/tpu_hex_gripp_link8_R_3.obj",
+        "meshes/collision/tpu_hex_gripp_link8_R_4.obj",
+        "meshes/collision/tpu_hex_gripp_link8_R_5.obj",
+        "meshes/collision/tpu_hex_gripp_link8_R_6.obj",
+        "meshes/collision/tpu_hex_gripp_link8_R_7.obj"
       ],
       "bodies": [
         "joint8_EE_R",
         "joint7_horn_drive_R",
-        "joint7_horn_opposite_R"
+        "joint7_horn_opposite_R",
+        "tpu_hex_gripp_link8_R"
       ],
       "display_transform_cm": [
         0.9999326254850086,
@@ -744,6 +765,9 @@
         0.0,
         0.0,
         1.0
+      ],
+      "additional_visuals": [
+        "meshes/visual/r_link_8_tpu_hex_gripp.stl"
       ]
     },
     {
@@ -1226,27 +1250,27 @@
         0.17232716487021185,
         0.11377644868318262
       ],
-      "mass_kg": 0.33509079344137466,
+      "mass_kg": 0.34166116237292626,
       "com_m": [
-        -0.0024184102227568505,
-        0.02535828696652817,
-        0.00014550645676271456
+        -0.0022556158969064045,
+        0.026541630486234664,
+        0.0001488878855010234
       ],
       "inertia": [
         [
-          8.42521512791454e-05,
-          -1.4312040882362431e-05,
-          -1.141532702418277e-06
+          0.0001095662329560085,
+          -1.7642777672041128e-05,
+          -1.1496561304212474e-06
         ],
         [
-          -1.4312040882362431e-05,
-          0.00011356171715265484,
-          -2.47427296609648e-07
+          -1.7642777672041128e-05,
+          0.00011422631491134392,
+          -3.167155167828561e-07
         ],
         [
-          -1.141532702418277e-06,
-          -2.47427296609648e-07,
-          0.00013773488492627162
+          -1.1496561304212474e-06,
+          -3.167155167828561e-07,
+          0.00016342225910750735
         ]
       ],
       "visual": "meshes/visual/l_link_7.stl",
@@ -1264,12 +1288,21 @@
         "meshes/collision/joint7_L_7.obj",
         "meshes/collision/joint7_L_8.obj",
         "meshes/collision/joint7_L_9.obj",
-        "meshes/collision/joint7_motor_case_L_0.obj"
+        "meshes/collision/joint7_motor_case_L_0.obj",
+        "meshes/collision/tpu_hex_gripp_link7_L_0.obj",
+        "meshes/collision/tpu_hex_gripp_link7_L_1.obj",
+        "meshes/collision/tpu_hex_gripp_link7_L_2.obj",
+        "meshes/collision/tpu_hex_gripp_link7_L_3.obj",
+        "meshes/collision/tpu_hex_gripp_link7_L_4.obj",
+        "meshes/collision/tpu_hex_gripp_link7_L_5.obj",
+        "meshes/collision/tpu_hex_gripp_link7_L_6.obj",
+        "meshes/collision/tpu_hex_gripp_link7_L_7.obj"
       ],
       "bodies": [
         "joint6_horn_drive_L",
         "joint7_motor_case_L",
-        "joint7_L"
+        "joint7_L",
+        "tpu_hex_gripp_link7_L"
       ],
       "display_transform_cm": [
         1.0,
@@ -1288,6 +1321,9 @@
         0.0,
         0.0,
         1.0
+      ],
+      "additional_visuals": [
+        "meshes/visual/l_link_7_tpu_hex_gripp.stl"
       ]
     },
     {
@@ -1297,27 +1333,27 @@
         0.19701926160251507,
         0.13153234358873303
       ],
-      "mass_kg": 0.036047940040737705,
+      "mass_kg": 0.04261830897262622,
       "com_m": [
-        0.0012800049598616914,
-        0.02136966124557116,
-        -0.018233452384103663
+        0.0032929252665091463,
+        0.027821233504832954,
+        -0.018355199745445326
       ],
       "inertia": [
         [
-          2.421178266404176e-05,
-          -1.039703512270996e-06,
-          8.935578249481997e-08
+          3.486149575866566e-05,
+          -4.10225567926158e-06,
+          1.4735600253256735e-07
         ],
         [
-          -1.039703512270996e-06,
-          7.46620766936849e-06,
-          7.431651516890802e-07
+          -4.10225567926158e-06,
+          8.619694102134423e-06,
+          9.266157396003835e-07
         ],
         [
-          8.935578249481997e-08,
-          7.431651516890802e-07,
-          1.8460134009514947e-05
+          1.4735600253256735e-07,
+          9.266157396003835e-07,
+          2.9965457305205295e-05
         ]
       ],
       "visual": "meshes/visual/l_link_8.stl",
@@ -1335,12 +1371,21 @@
         "meshes/collision/joint8_EE_L_6.obj",
         "meshes/collision/joint8_EE_L_7.obj",
         "meshes/collision/joint8_EE_L_8.obj",
-        "meshes/collision/joint8_EE_L_9.obj"
+        "meshes/collision/joint8_EE_L_9.obj",
+        "meshes/collision/tpu_hex_gripp_link8_L_0.obj",
+        "meshes/collision/tpu_hex_gripp_link8_L_1.obj",
+        "meshes/collision/tpu_hex_gripp_link8_L_2.obj",
+        "meshes/collision/tpu_hex_gripp_link8_L_3.obj",
+        "meshes/collision/tpu_hex_gripp_link8_L_4.obj",
+        "meshes/collision/tpu_hex_gripp_link8_L_5.obj",
+        "meshes/collision/tpu_hex_gripp_link8_L_6.obj",
+        "meshes/collision/tpu_hex_gripp_link8_L_7.obj"
       ],
       "bodies": [
         "joint8_EE_L",
         "joint7_horn_drive_L",
-        "joint7_horn_opposite_L"
+        "joint7_horn_opposite_L",
+        "tpu_hex_gripp_link8_L"
       ],
       "display_transform_cm": [
         1.0,
@@ -1359,6 +1404,9 @@
         0.0,
         0.0,
         1.0
+      ],
+      "additional_visuals": [
+        "meshes/visual/l_link_8_tpu_hex_gripp.stl"
       ]
     }
   ],
