@@ -7,11 +7,11 @@
   "shoulder_distance_mm": 329.8157098881637,
   "checks": {
     "urdf_resolved_mesh_counts": {
-      "urdf/scorpion.urdf": 387,
-      "urdf/scorpion_ros.urdf": 387,
-      "genesis/scorpion.urdf": 387
+      "urdf/scorpion.urdf": 423,
+      "urdf/scorpion_ros.urdf": 423,
+      "genesis/scorpion.urdf": 423
     },
-    "sdf_resolved_mesh_count": 387,
+    "sdf_resolved_mesh_count": 423,
     "usd_layers": [
       "scorpion.usda",
       "scorpion.usd",
