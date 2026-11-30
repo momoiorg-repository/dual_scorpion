@@ -419,9 +419,33 @@
       "source_triangles": 3732,
       "triangles": 3732,
       "source": "Fusion STL ExportManager High; no additional visual simplification"
+    },
+    {
+      "body": "tpu_hex_gripp_link7_R",
+      "source_triangles": 6622,
+      "triangles": 6622,
+      "source": "dual_scorpion_3d_printer_parts/option/tpu_hex_gripp.stl aligned to Fusion CAD jaw faces"
+    },
+    {
+      "body": "tpu_hex_gripp_link8_R",
+      "source_triangles": 6622,
+      "triangles": 6622,
+      "source": "dual_scorpion_3d_printer_parts/option/tpu_hex_gripp.stl aligned to Fusion CAD jaw faces"
+    },
+    {
+      "body": "tpu_hex_gripp_link7_L",
+      "source_triangles": 6622,
+      "triangles": 6622,
+      "source": "dual_scorpion_3d_printer_parts/option/tpu_hex_gripp.stl aligned to Fusion CAD jaw faces"
+    },
+    {
+      "body": "tpu_hex_gripp_link8_L",
+      "source_triangles": 6622,
+      "triangles": 6622,
+      "source": "dual_scorpion_3d_printer_parts/option/tpu_hex_gripp.stl aligned to Fusion CAD jaw faces"
     }
   ],
   "collision_method": "CoACD compound convex decomposition for each bracket; convex hulls for enclosed motor parts; left and right are generated independently",
-  "collision_parts": 370,
+  "collision_parts": 402,
   "seconds": 224.70416498184204
 }

@@ -221,6 +221,15 @@
     <mesh name="r_link_8_collision_11" file="../../default/mujoco/meshes/collision/joint8_EE_R_7.obj" />
     <mesh name="r_link_8_collision_12" file="../../default/mujoco/meshes/collision/joint8_EE_R_8.obj" />
     <mesh name="r_link_8_collision_13" file="../../default/mujoco/meshes/collision/joint8_EE_R_9.obj" />
+    <mesh name="r_link_8_tpu_hex_gripp" file="../../default/mujoco/meshes/visual/r_link_8_tpu_hex_gripp.obj" />
+    <mesh name="r_link_8_collision_14" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_R_0.obj" />
+    <mesh name="r_link_8_collision_15" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_R_1.obj" />
+    <mesh name="r_link_8_collision_16" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_R_2.obj" />
+    <mesh name="r_link_8_collision_17" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_R_3.obj" />
+    <mesh name="r_link_8_collision_18" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_R_4.obj" />
+    <mesh name="r_link_8_collision_19" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_R_5.obj" />
+    <mesh name="r_link_8_collision_20" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_R_6.obj" />
+    <mesh name="r_link_8_collision_21" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_R_7.obj" />
     <mesh name="l_link_1_visual" file="../../default/mujoco/meshes/visual/l_link_1.obj" />
     <mesh name="l_link_1_collision_0" file="../../default/mujoco/meshes/collision/joint0_horn_drive_L_0.obj" />
     <mesh name="l_link_1_collision_1" file="../../default/mujoco/meshes/collision/joint0_horn_opposite_L_0.obj" />
@@ -366,9 +375,19 @@
     <mesh name="l_link_8_collision_11" file="../../default/mujoco/meshes/collision/joint8_EE_L_7.obj" />
     <mesh name="l_link_8_collision_12" file="../../default/mujoco/meshes/collision/joint8_EE_L_8.obj" />
     <mesh name="l_link_8_collision_13" file="../../default/mujoco/meshes/collision/joint8_EE_L_9.obj" />
+    <mesh name="l_link_8_tpu_hex_gripp" file="../../default/mujoco/meshes/visual/l_link_8_tpu_hex_gripp.obj" />
+    <mesh name="l_link_8_collision_14" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_L_0.obj" />
+    <mesh name="l_link_8_collision_15" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_L_1.obj" />
+    <mesh name="l_link_8_collision_16" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_L_2.obj" />
+    <mesh name="l_link_8_collision_17" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_L_3.obj" />
+    <mesh name="l_link_8_collision_18" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_L_4.obj" />
+    <mesh name="l_link_8_collision_19" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_L_5.obj" />
+    <mesh name="l_link_8_collision_20" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_L_6.obj" />
+    <mesh name="l_link_8_collision_21" file="../../default/mujoco/meshes/collision/tpu_hex_gripp_link8_L_7.obj" />
     <mesh name="r_integrated_camera_mount" file="../../default/urdf/meshes/wrist_cameras/r_integrated_camera_mount.stl" />
     <mesh name="r_wrist_roll_horn" file="../../default/urdf/meshes/wrist_cameras/r_wrist_roll_horn.stl" />
     <mesh name="r_gripper_motor_case" file="../../default/urdf/meshes/wrist_cameras/r_gripper_motor_case.stl" />
+    <mesh name="r_link_7_tpu_hex_gripp" file="../../default/urdf/meshes/visual/r_link_7_tpu_hex_gripp.stl" />
     <mesh name="joint6_horn_drive_R_0" file="../../default/urdf/meshes/collision/joint6_horn_drive_R_0.obj" />
     <mesh name="joint7_motor_case_R_0" file="../../default/urdf/meshes/collision/joint7_motor_case_R_0.obj" />
     <mesh name="r_mount_collision_01" file="../../default/urdf/meshes/wrist_cameras/r_mount_collision_01.obj" />
@@ -391,6 +410,14 @@
     <mesh name="r_mount_collision_18" file="../../default/urdf/meshes/wrist_cameras/r_mount_collision_18.obj" />
     <mesh name="r_mount_collision_19" file="../../default/urdf/meshes/wrist_cameras/r_mount_collision_19.obj" />
     <mesh name="r_mount_collision_20" file="../../default/urdf/meshes/wrist_cameras/r_mount_collision_20.obj" />
+    <mesh name="tpu_hex_gripp_link7_R_0" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_R_0.obj" />
+    <mesh name="tpu_hex_gripp_link7_R_1" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_R_1.obj" />
+    <mesh name="tpu_hex_gripp_link7_R_2" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_R_2.obj" />
+    <mesh name="tpu_hex_gripp_link7_R_3" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_R_3.obj" />
+    <mesh name="tpu_hex_gripp_link7_R_4" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_R_4.obj" />
+    <mesh name="tpu_hex_gripp_link7_R_5" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_R_5.obj" />
+    <mesh name="tpu_hex_gripp_link7_R_6" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_R_6.obj" />
+    <mesh name="tpu_hex_gripp_link7_R_7" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_R_7.obj" />
     <mesh name="innomaker_u20cam_1080p_board" file="../../default/urdf/meshes/wrist_cameras/innomaker_u20cam_1080p_board.stl" />
     <mesh name="innomaker_u20cam_1080p_connector" file="../../default/urdf/meshes/wrist_cameras/innomaker_u20cam_1080p_connector.stl" />
     <mesh name="innomaker_u20cam_1080p_housing" file="../../default/urdf/meshes/wrist_cameras/innomaker_u20cam_1080p_housing.stl" />
@@ -398,6 +425,7 @@
     <mesh name="l_integrated_camera_mount" file="../../default/urdf/meshes/wrist_cameras/l_integrated_camera_mount.stl" />
     <mesh name="l_wrist_roll_horn" file="../../default/urdf/meshes/wrist_cameras/l_wrist_roll_horn.stl" />
     <mesh name="l_gripper_motor_case" file="../../default/urdf/meshes/wrist_cameras/l_gripper_motor_case.stl" />
+    <mesh name="l_link_7_tpu_hex_gripp" file="../../default/urdf/meshes/visual/l_link_7_tpu_hex_gripp.stl" />
     <mesh name="joint6_horn_drive_L_0" file="../../default/urdf/meshes/collision/joint6_horn_drive_L_0.obj" />
     <mesh name="joint7_motor_case_L_0" file="../../default/urdf/meshes/collision/joint7_motor_case_L_0.obj" />
     <mesh name="l_mount_collision_01" file="../../default/urdf/meshes/wrist_cameras/l_mount_collision_01.obj" />
@@ -420,6 +448,14 @@
     <mesh name="l_mount_collision_18" file="../../default/urdf/meshes/wrist_cameras/l_mount_collision_18.obj" />
     <mesh name="l_mount_collision_19" file="../../default/urdf/meshes/wrist_cameras/l_mount_collision_19.obj" />
     <mesh name="l_mount_collision_20" file="../../default/urdf/meshes/wrist_cameras/l_mount_collision_20.obj" />
+    <mesh name="tpu_hex_gripp_link7_L_0" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_0.obj" />
+    <mesh name="tpu_hex_gripp_link7_L_1" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_1.obj" />
+    <mesh name="tpu_hex_gripp_link7_L_2" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_2.obj" />
+    <mesh name="tpu_hex_gripp_link7_L_3" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_3.obj" />
+    <mesh name="tpu_hex_gripp_link7_L_4" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_4.obj" />
+    <mesh name="tpu_hex_gripp_link7_L_5" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_5.obj" />
+    <mesh name="tpu_hex_gripp_link7_L_6" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_6.obj" />
+    <mesh name="tpu_hex_gripp_link7_L_7" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_7.obj" />
   </asset>
   <worldbody>
     <light pos="1 -1 2" dir="-1 1 -2" directional="true" />
@@ -642,11 +678,12 @@
                   <geom name="r_link_6_collision_13" type="mesh" mesh="r_link_6_collision_13" group="3" rgba="0.3 0.7 0.4 0.2" />
                   <geom name="r_link_6_collision_14" type="mesh" mesh="r_link_6_collision_14" group="3" rgba="0.3 0.7 0.4 0.2" />
                   <body name="r_link_7" pos="-0.0202613633435 0.0598843310444 0.000354315954453">
-                    <inertial pos="0.00243158665829 0.0246323868811 0.00156922158487" mass="0.344354948073" fullinertia="0.000119597162821 0.000142948223739 0.00014591547141 1.44795881864e-05 7.43155664257e-07 1.32319800036e-05" />
+                    <inertial pos="0.00227284487831 0.0257980820703 0.00154594949324" mass="0.350925317005" fullinertia="0.000145513005298 0.000143624252344 0.000172196523964 1.78569369452e-05 6.73595787151e-07 1.37313965242e-05" />
                     <joint name="joint6_R" type="hinge" pos="0 0 0" axis="-0.0174150226804 0.999848300699 0.000304259384805" />
                     <geom name="r_integrated_camera_mount" pos="0 0 0" euler="0 0 0" type="mesh" mesh="r_integrated_camera_mount" group="2" contype="0" conaffinity="0" rgba="0.74 0.76 0.79 1" />
                     <geom name="r_wrist_roll_horn" pos="0 0 0" euler="0 0 0" type="mesh" mesh="r_wrist_roll_horn" group="2" contype="0" conaffinity="0" rgba="0.33 0.36 0.40 1" />
                     <geom name="r_gripper_motor_case" pos="0 0 0" euler="0 0 0" type="mesh" mesh="r_gripper_motor_case" group="2" contype="0" conaffinity="0" rgba="0.20 0.22 0.24 1" />
+                    <geom name="r_tpu_hex_gripp" pos="0 0 0" euler="0 0 0" type="mesh" mesh="r_link_7_tpu_hex_gripp" group="2" contype="0" conaffinity="0" rgba="0.18 0.19 0.21 1" />
                     <geom name="r_link_7_collision_0" pos="0 0 0" euler="0 0 0" type="mesh" mesh="joint6_horn_drive_R_0" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <geom name="r_link_7_collision_13" pos="0 0 0" euler="0 0 0" type="mesh" mesh="joint7_motor_case_R_0" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <geom name="r_wrist_mount_convex_01" pos="0 0 0" euler="0 0 0" type="mesh" mesh="r_mount_collision_01" group="3" rgba="0.3 0.7 0.4 0.2" />
@@ -669,10 +706,19 @@
                     <geom name="r_wrist_mount_convex_18" pos="0 0 0" euler="0 0 0" type="mesh" mesh="r_mount_collision_18" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <geom name="r_wrist_mount_convex_19" pos="0 0 0" euler="0 0 0" type="mesh" mesh="r_mount_collision_19" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <geom name="r_wrist_mount_convex_20" pos="0 0 0" euler="0 0 0" type="mesh" mesh="r_mount_collision_20" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="r_link_7_tpu_collision_0" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_R_0" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="r_link_7_tpu_collision_1" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_R_1" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="r_link_7_tpu_collision_2" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_R_2" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="r_link_7_tpu_collision_3" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_R_3" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="r_link_7_tpu_collision_4" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_R_4" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="r_link_7_tpu_collision_5" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_R_5" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="r_link_7_tpu_collision_6" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_R_6" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="r_link_7_tpu_collision_7" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_R_7" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <body name="r_link_8" pos="0.0200040965265 0.0246920967323 0.0177558949056">
                       <joint name="joint7_R" type="hinge" pos="0 0 0" axis="0.00872653549838 0 0.999961923064" />
-                      <inertial pos="-0.00128000498891 0.0213696619129 -0.0182334523572" mass="0.0360479390996" fullinertia="2.42117815295e-05 7.46620713165e-06 1.84601333631e-05 1.03970348548e-06 -8.93557790173e-08 7.43165176776e-07" />
+                      <inertial pos="-0.00329293194305 0.0278212342117 -0.0183559568724" mass="0.0426183080315" fullinertia="3.48615349625e-05 8.61974301843e-06 2.99654650754e-05 4.1022652269e-06 -1.47858887011e-07 9.27720611521e-07" />
                       <geom name="r_link_8_visual" type="mesh" mesh="r_link_8_visual" group="2" contype="0" conaffinity="0" rgba="0.65 0.67 0.70 1" />
+                      <geom name="r_link_8_tpu_hex_gripp" type="mesh" mesh="r_link_8_tpu_hex_gripp" group="2" contype="0" conaffinity="0" rgba="0.18 0.19 0.21 1" />
                       <geom name="r_link_8_collision_0" type="mesh" mesh="r_link_8_collision_0" group="3" rgba="0.3 0.7 0.4 0.2" />
                       <geom name="r_link_8_collision_1" type="mesh" mesh="r_link_8_collision_1" group="3" rgba="0.3 0.7 0.4 0.2" />
                       <geom name="r_link_8_collision_2" type="mesh" mesh="r_link_8_collision_2" group="3" rgba="0.3 0.7 0.4 0.2" />
@@ -687,6 +733,14 @@
                       <geom name="r_link_8_collision_11" type="mesh" mesh="r_link_8_collision_11" group="3" rgba="0.3 0.7 0.4 0.2" />
                       <geom name="r_link_8_collision_12" type="mesh" mesh="r_link_8_collision_12" group="3" rgba="0.3 0.7 0.4 0.2" />
                       <geom name="r_link_8_collision_13" type="mesh" mesh="r_link_8_collision_13" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="r_link_8_collision_14" type="mesh" mesh="r_link_8_collision_14" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="r_link_8_collision_15" type="mesh" mesh="r_link_8_collision_15" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="r_link_8_collision_16" type="mesh" mesh="r_link_8_collision_16" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="r_link_8_collision_17" type="mesh" mesh="r_link_8_collision_17" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="r_link_8_collision_18" type="mesh" mesh="r_link_8_collision_18" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="r_link_8_collision_19" type="mesh" mesh="r_link_8_collision_19" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="r_link_8_collision_20" type="mesh" mesh="r_link_8_collision_20" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="r_link_8_collision_21" type="mesh" mesh="r_link_8_collision_21" group="3" rgba="0.3 0.7 0.4 0.2" />
                     </body>
                     <body name="r_wrist_camera_link" pos="0.00376608694391 -0.00660913964935 0.0737597671839" euler="0.019324962628 0.443727003833 1.57909354026">
                       <inertial pos="0.00664525452771 0 -9.14149996216e-05" mass="0.0108514191446" fullinertia="7.4089642253e-07 9.00061557673e-07 9.08886976824e-07 -1.81068483739e-23 -9.66712172536e-09 -5.37868684902e-24" />
@@ -860,11 +914,12 @@
                   <geom name="l_link_6_collision_13" type="mesh" mesh="l_link_6_collision_13" group="3" rgba="0.3 0.7 0.4 0.2" />
                   <geom name="l_link_6_collision_14" type="mesh" mesh="l_link_6_collision_14" group="3" rgba="0.3 0.7 0.4 0.2" />
                   <body name="l_link_7" pos="0.0202613633435 0.0598843310444 0.000354315954453">
-                    <inertial pos="-0.00243158654985 0.0246323871569 0.00156922196291" mass="0.344354940872" fullinertia="0.000119597162527 0.000142948223346 0.000145915470179 -1.44795898723e-05 -7.43155684716e-07 1.32319811668e-05" />
+                    <inertial pos="-0.0022728431638 0.0257980823649 0.00154585792211" mass="0.350925309804" fullinertia="0.000145513088748 0.000143624340177 0.000172196526753 -1.78569723269e-05 -6.73472932312e-07 1.37333316997e-05" />
                     <joint name="joint6_L" type="hinge" pos="0 0 0" axis="-0.0174150226804 -0.999848300699 -0.000304259384801" />
                     <geom name="l_integrated_camera_mount" pos="0 0 0" euler="0 0 0" type="mesh" mesh="l_integrated_camera_mount" group="2" contype="0" conaffinity="0" rgba="0.74 0.76 0.79 1" />
                     <geom name="l_wrist_roll_horn" pos="0 0 0" euler="0 0 0" type="mesh" mesh="l_wrist_roll_horn" group="2" contype="0" conaffinity="0" rgba="0.33 0.36 0.40 1" />
                     <geom name="l_gripper_motor_case" pos="0 0 0" euler="0 0 0" type="mesh" mesh="l_gripper_motor_case" group="2" contype="0" conaffinity="0" rgba="0.20 0.22 0.24 1" />
+                    <geom name="l_tpu_hex_gripp" pos="0 0 0" euler="0 0 0" type="mesh" mesh="l_link_7_tpu_hex_gripp" group="2" contype="0" conaffinity="0" rgba="0.18 0.19 0.21 1" />
                     <geom name="l_link_7_collision_0" pos="0 0 0" euler="0 0 0" type="mesh" mesh="joint6_horn_drive_L_0" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <geom name="l_link_7_collision_13" pos="0 0 0" euler="0 0 0" type="mesh" mesh="joint7_motor_case_L_0" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <geom name="l_wrist_mount_convex_01" pos="0 0 0" euler="0 0 0" type="mesh" mesh="l_mount_collision_01" group="3" rgba="0.3 0.7 0.4 0.2" />
@@ -887,10 +942,19 @@
                     <geom name="l_wrist_mount_convex_18" pos="0 0 0" euler="0 0 0" type="mesh" mesh="l_mount_collision_18" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <geom name="l_wrist_mount_convex_19" pos="0 0 0" euler="0 0 0" type="mesh" mesh="l_mount_collision_19" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <geom name="l_wrist_mount_convex_20" pos="0 0 0" euler="0 0 0" type="mesh" mesh="l_mount_collision_20" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="l_link_7_tpu_collision_0" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_L_0" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="l_link_7_tpu_collision_1" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_L_1" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="l_link_7_tpu_collision_2" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_L_2" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="l_link_7_tpu_collision_3" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_L_3" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="l_link_7_tpu_collision_4" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_L_4" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="l_link_7_tpu_collision_5" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_L_5" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="l_link_7_tpu_collision_6" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_L_6" group="3" rgba="0.3 0.7 0.4 0.2" />
+                    <geom name="l_link_7_tpu_collision_7" pos="0 0 0" euler="0 0 0" type="mesh" mesh="tpu_hex_gripp_link7_L_7" group="3" rgba="0.3 0.7 0.4 0.2" />
                     <body name="l_link_8" pos="-0.0200040965265 0.0246920967323 0.0177558949056">
                       <joint name="joint7_L" type="hinge" pos="0 0 0" axis="0.00872653549838 0 -0.999961923064" />
-                      <inertial pos="0.00128000495986 0.0213696612456 -0.0182334523841" mass="0.0360479400407" fullinertia="2.4211782664e-05 7.46620766937e-06 1.84601340095e-05 -1.03970351227e-06 8.93557824948e-08 7.43165151689e-07" />
+                      <inertial pos="0.00329292526651 0.0278212335048 -0.0183551997454" mass="0.0426183089726" fullinertia="3.48614957587e-05 8.61969410213e-06 2.99654573052e-05 -4.10225567926e-06 1.47356002533e-07 9.266157396e-07" />
                       <geom name="l_link_8_visual" type="mesh" mesh="l_link_8_visual" group="2" contype="0" conaffinity="0" rgba="0.65 0.67 0.70 1" />
+                      <geom name="l_link_8_tpu_hex_gripp" type="mesh" mesh="l_link_8_tpu_hex_gripp" group="2" contype="0" conaffinity="0" rgba="0.18 0.19 0.21 1" />
                       <geom name="l_link_8_collision_0" type="mesh" mesh="l_link_8_collision_0" group="3" rgba="0.3 0.7 0.4 0.2" />
                       <geom name="l_link_8_collision_1" type="mesh" mesh="l_link_8_collision_1" group="3" rgba="0.3 0.7 0.4 0.2" />
                       <geom name="l_link_8_collision_2" type="mesh" mesh="l_link_8_collision_2" group="3" rgba="0.3 0.7 0.4 0.2" />
@@ -905,6 +969,14 @@
                       <geom name="l_link_8_collision_11" type="mesh" mesh="l_link_8_collision_11" group="3" rgba="0.3 0.7 0.4 0.2" />
                       <geom name="l_link_8_collision_12" type="mesh" mesh="l_link_8_collision_12" group="3" rgba="0.3 0.7 0.4 0.2" />
                       <geom name="l_link_8_collision_13" type="mesh" mesh="l_link_8_collision_13" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="l_link_8_collision_14" type="mesh" mesh="l_link_8_collision_14" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="l_link_8_collision_15" type="mesh" mesh="l_link_8_collision_15" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="l_link_8_collision_16" type="mesh" mesh="l_link_8_collision_16" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="l_link_8_collision_17" type="mesh" mesh="l_link_8_collision_17" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="l_link_8_collision_18" type="mesh" mesh="l_link_8_collision_18" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="l_link_8_collision_19" type="mesh" mesh="l_link_8_collision_19" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="l_link_8_collision_20" type="mesh" mesh="l_link_8_collision_20" group="3" rgba="0.3 0.7 0.4 0.2" />
+                      <geom name="l_link_8_collision_21" type="mesh" mesh="l_link_8_collision_21" group="3" rgba="0.3 0.7 0.4 0.2" />
                     </body>
                     <body name="l_wrist_camera_link" pos="-0.00376608694391 -0.00660913964935 0.0737597671839" euler="-0.019324962628 0.443727003833 1.56249911333">
                       <inertial pos="0.00664525452771 0 -9.14149996216e-05" mass="0.0108514191446" fullinertia="7.4089642253e-07 9.00061557673e-07 9.08886976824e-07 -1.81068483739e-23 -9.66712172536e-09 -5.37868684902e-24" />
