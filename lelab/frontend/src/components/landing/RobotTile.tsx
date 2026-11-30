@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { RobotRecord } from "@/hooks/useRobots";
+import HumanGripperSetupDialog from "./HumanGripperSetupDialog";
 import RobotSelector from "./RobotSelector";
 
 interface RobotTileProps {
@@ -122,6 +123,8 @@ const RobotTile: React.FC<RobotTileProps> = ({
           )}
         </Tooltip>
       )}
+
+      <HumanGripperSetupDialog />
 
       {robot && (
         <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>

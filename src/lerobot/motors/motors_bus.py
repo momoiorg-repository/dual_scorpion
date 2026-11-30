@@ -562,6 +562,10 @@ class SerialMotorsBus(MotorsBusBase):
         for baudrate in search_baudrates:
             self.set_baudrate(baudrate)
             id_model = self._scan(definition)
+            if len(id_model) > 1:
+                raise RuntimeError(
+                    f"Found multiple motors at {baudrate} baud. Connect only the intended motor, '{motor}'."
+                )
             if id_model:
                 found_id, found_model = next(iter(id_model.items()))
                 if found_model != expected_model_nb:

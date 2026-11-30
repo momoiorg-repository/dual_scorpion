@@ -23,6 +23,26 @@ uv run --no-sync lelab --no-open
 
 最初のコマンドはバージョンと読み込み先を表示します。`0.7.0` の LeRobot がこのリポジトリの `src/lerobot/` から読み込まれていることを確認してください。ブラウザ用のバンドルをビルドしたら、起動中のターミナルを開いたままページにアクセスします。[LeLab を開く](http://localhost:8000/)
 
+## HumanGripper のモーターバス設定とキャリブレーション
+
+設定する側のモーター1台だけをコントローラーに接続します。左右とも既定値は `sts3215`、モーター ID `1`、ボーレート `1000000` です。
+
+LeLab では、トップページの **Human Gripper Motor Setup** で `HumanGripper_L` または `HumanGripper_R` とシリアルポートを選びます。モーターの初期設定は **Set Up Motor**、キャリブレーションは **Calibrate** から実行します。
+
+CLI は、このブランチをインストールした環境から `lerobot-setup-motors` と `lerobot-calibrate` を直接呼び出せます。リポジトリの `.venv` を使う場合は、`source .venv/bin/activate` で有効にします。ポートを実際の接続先に置き換え、片側ずつ実行します。
+
+```bash
+lerobot-setup-motors --human_gripper.name=HumanGripper_L --human_gripper.port=/dev/ttyACM0
+lerobot-calibrate --human_gripper.name=HumanGripper_L --human_gripper.port=/dev/ttyACM0
+
+lerobot-setup-motors --human_gripper.name=HumanGripper_R --human_gripper.port=/dev/ttyACM1
+lerobot-calibrate --human_gripper.name=HumanGripper_R --human_gripper.port=/dev/ttyACM1
+```
+
+使用するモーターや ID が既定値と異なる場合は、LeLab の **Motor model** と **Motor ID**、または CLI の `--human_gripper.model` と `--human_gripper.motor_id` で指定できます。
+
+キャリブレーションでは、トルクが切れた状態でグリッパーを手で半開き、全閉、全開の順に動かし、各位置で CLI なら Enter、LeLab なら画面のボタンを押します。結果はモーターに書き込まれ、LeRobot のキャリブレーションディレクトリの `teleoperators/human_gripper/` に、左右別々の JSON として保存されます。同じ側を再キャリブレーションするとその側の JSON が更新されます。
+
 ## 物理 Leader と Follower を接続する
 
 1. トップページのロボット選択欄で名前を入力してロボットを作成します。歯車から設定を開き、**Robot model** で **Dual Scorpion** を選びます。SO-101 では **SO-101** を選択します。

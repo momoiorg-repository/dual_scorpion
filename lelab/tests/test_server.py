@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -40,6 +41,8 @@ REQUIRED_PATHS = {
     "/datasets",
     "/jobs",
     "/available-ports",
+    "/setup-human-gripper",
+    "/start-human-gripper-calibration",
     "/available-cameras",
     "/hf-auth-status",
     "/ws/joint-data",
@@ -80,6 +83,129 @@ def test_health_endpoint_returns_dict(client: TestClient) -> None:
 def test_unknown_route_returns_404(client: TestClient) -> None:
     response = client.get("/this-does-not-exist")
     assert response.status_code == 404
+
+
+def test_human_gripper_setup_passes_the_selected_port_and_motor_to_lerobot(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lelab import server
+    from lerobot.motors.human_gripper import HumanGripperSetupConfig
+
+    setup = MagicMock(return_value=1_000_000)
+    monkeypatch.setattr(server, "find_available_ports", lambda: ["/dev/test-gripper"])
+    monkeypatch.setattr(server, "setup_human_gripper", setup)
+    payload = {"name": "HumanGripper_R", "port": "/dev/test-gripper", "model": "scs0009", "motor_id": 2}
+
+    response = client.post("/setup-human-gripper", json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == {"name": "HumanGripper_R", "motor_id": 2, "baudrate": 1_000_000}
+    setup.assert_called_once_with(
+        HumanGripperSetupConfig(name="HumanGripper_R", port="/dev/test-gripper", model="scs0009", motor_id=2)
+    )
+
+
+def test_human_gripper_setup_refuses_to_write_during_recording(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lelab import record, server
+
+    setup = MagicMock()
+    monkeypatch.setattr(server, "setup_human_gripper", setup)
+    monkeypatch.setattr(record, "recording_active", True)
+
+    response = client.post(
+        "/setup-human-gripper", json={"name": "HumanGripper_L", "port": "/dev/test-gripper"}
+    )
+
+    assert response.status_code == 409
+    setup.assert_not_called()
+
+
+def test_human_gripper_setup_refuses_an_unavailable_port(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lelab import server
+
+    setup = MagicMock()
+    monkeypatch.setattr(server, "setup_human_gripper", setup)
+    monkeypatch.setattr(server, "find_available_ports", list)
+
+    response = client.post(
+        "/setup-human-gripper", json={"name": "HumanGripper_L", "port": "/dev/test-gripper"}
+    )
+
+    assert response.status_code == 400
+    setup.assert_not_called()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_human_gripper_calibration_checks_session_and_step(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cancel: bool
+) -> None:
+    from lelab import calibrate, server
+
+    manager = calibrate.CalibrationManager()
+    monkeypatch.setattr(server, "calibration_manager", manager)
+    monkeypatch.setattr(server, "find_available_ports", lambda: ["/dev/test-gripper"])
+    payload = {"name": "HumanGripper_R", "port": "/dev/test-gripper"}
+    path = tmp_path / "HumanGripper_R.json"
+
+    def measure(config, confirm):
+        assert (config.name, config.port) == (payload["name"], payload["port"])
+        for message in ("Halfway open", "Fully close", "Fully open"):
+            confirm(message)
+        path.touch()
+        return path
+
+    def wait_for(status: str) -> dict:
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            result = client.get("/calibration-status").json()
+            if result["status"] == status:
+                return result
+            assert result["status"] != "error", result
+            time.sleep(0.01)
+        pytest.fail(f"Calibration did not reach {status!r}")
+
+    monkeypatch.setattr(calibrate, "calibrate_human_gripper", measure)
+    response = client.post("/start-human-gripper-calibration", json=payload)
+    assert response.status_code == 200
+    session = response.json()["session_id"]
+
+    try:
+        for step in (1, 2, 3):
+            status = wait_for("waiting")
+            assert status["session_id"] == session
+            assert status["step"] == step
+            assert client.post("/setup-human-gripper", json=payload).status_code == 409
+            assert (
+                client.post(
+                    "/complete-calibration-step", params={"step": step, "session_id": "old-session"}
+                ).json()["success"]
+                is False
+            )
+            assert (
+                client.post(
+                    "/complete-calibration-step", params={"step": step - 1, "session_id": session}
+                ).json()["success"]
+                is False
+            )
+            assert not path.exists()
+            if cancel and step == 2:
+                assert client.post("/stop-calibration").json()["success"] is False
+                assert client.post("/stop-calibration", params={"session_id": session}).json()["success"]
+                assert wait_for("idle")["calibration_active"] is False
+                assert not path.exists()
+                break
+            assert client.post(
+                "/complete-calibration-step", params={"step": step, "session_id": session}
+            ).json()["success"]
+        else:
+            assert str(path) in wait_for("completed")["message"]
+            assert path.is_file()
+    finally:
+        manager.stop_calibration_process()
 
 
 @pytest.mark.parametrize("unsafe_name", ["evil..name", "..config", "back\\door"])

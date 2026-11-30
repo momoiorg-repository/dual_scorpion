@@ -25,8 +25,10 @@ import time
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Literal
+from uuid import uuid4
 
 from lerobot.motors import MotorCalibration
+from lerobot.motors.human_gripper import HumanGripperSetupConfig, calibrate_human_gripper
 from lerobot.robots import (
     Robot,
     make_robot_from_config,
@@ -78,12 +80,16 @@ class CalibrationDiscontinuityError(Exception):
     """
 
 
+class HumanGripperCalibrationCancelledError(Exception):
+    """The operator stopped HumanGripper calibration."""
+
+
 @dataclass
 class CalibrationStatus:
     """Status information for calibration process"""
 
     calibration_active: bool = False
-    status: str = "idle"  # "idle", "connecting", "recording", "completed", "error", "stopping"
+    status: str = "idle"
     device_type: str | None = None
     error: str | None = None
     message: str = ""
@@ -91,6 +97,7 @@ class CalibrationStatus:
     total_steps: int = 1  # Total number of calibration steps
     current_positions: dict[str, float] = None
     recorded_ranges: dict[str, dict[str, float]] = None  # {motor: {min: val, max: val, current: val}}
+    session_id: str | None = None
 
 
 @dataclass
@@ -159,7 +166,7 @@ class CalibrationManager:
             recorded_ranges.update(updates)
             self.status.recorded_ranges = recorded_ranges
 
-    def start_calibration(self, request: CalibrationRequest) -> dict[str, Any]:
+    def start_calibration(self, request: CalibrationRequest | HumanGripperSetupConfig) -> dict[str, Any]:
         """Start calibration while holding the same mutex as motor operations."""
         from . import record, replay, rollout, scorpion_mapping, teleoperate
 
@@ -174,44 +181,46 @@ class CalibrationManager:
                 return {"success": False, "message": "Stop the current robot operation before calibrating."}
             return self._start_calibration(request)
 
-    def _start_calibration(self, request: CalibrationRequest) -> dict[str, Any]:
+    def _start_calibration(self, request: CalibrationRequest | HumanGripperSetupConfig) -> dict[str, Any]:
         try:
-            # config_file becomes the LeRobot device id, and LeRobot writes the calibration to
-            # calibration_dir / f"{id}.json", so reject path-traversal characters (/, \, ..) first.
-            # Same guard as the calibration-config delete endpoint and robot records.
-            if not is_valid_robot_name(request.config_file):
-                return {"success": False, "message": "Invalid configuration name"}
+            if isinstance(request, HumanGripperSetupConfig):
+                device_type, worker, steps = "human_gripper", self._human_gripper_worker, 3
+                session_id = uuid4().hex
+            else:
+                # The configuration name becomes part of the LeRobot calibration file path.
+                if not is_valid_robot_name(request.config_file):
+                    return {"success": False, "message": "Invalid configuration name"}
+                device_type, worker, steps = request.device_type, self._calibration_worker, 1
+                session_id = None
 
-            if self.status.calibration_active:
-                return {"success": False, "message": "Calibration already active"}
+            with self._status_lock:
+                if self.status.calibration_active or (
+                    self.calibration_thread and self.calibration_thread.is_alive()
+                ):
+                    return {"success": False, "message": "Calibration already active"}
 
-            # Reset status and clear any previous calibration data
-            self._start_positions = {}
-            self._mins = {}
-            self._maxes = {}
-            self._homing_offsets = {}
+                self._start_positions = {}
+                self._mins = {}
+                self._maxes = {}
+                self._homing_offsets = {}
+                self._current_request = request if isinstance(request, CalibrationRequest) else None
+                self.stop_calibration = False
+                self._step_complete.clear()
+                self.status = CalibrationStatus(
+                    calibration_active=True,
+                    status="connecting",
+                    device_type=device_type,
+                    message="Connecting to device...",
+                    total_steps=steps,
+                    session_id=session_id,
+                )
+                self.calibration_thread = threading.Thread(target=worker, args=(request,), daemon=True)
+                self.calibration_thread.start()
 
-            self._update_status(
-                calibration_active=True,
-                status="connecting",
-                device_type=request.device_type,
-                error=None,
-                message=f"Starting calibration for {request.device_type}",
-                step=0,
-                current_positions=None,
-                recorded_ranges=None,
-            )
-            self._current_request = request
-
-            # Start calibration in a separate thread
-            self.calibration_thread = threading.Thread(
-                target=self._calibration_worker, args=(request,), daemon=True
-            )
-            self.stop_calibration = False
-            self._step_complete.clear()
-            self.calibration_thread.start()
-
-            return {"success": True, "message": "Calibration started"}
+            result = {"success": True, "message": "Calibration started"}
+            if session_id is not None:
+                result["session_id"] = session_id
+            return result
 
         except Exception as e:
             logger.error(f"Error starting calibration: {e}")
@@ -220,9 +229,23 @@ class CalibrationManager:
             )
             return {"success": False, "message": str(e)}
 
-    def complete_step(self) -> dict[str, Any]:
+    def complete_step(self, step: int | None = None, *, session_id: str | None = None) -> dict[str, Any]:
         """Complete the current calibration step"""
         try:
+            if step is not None or session_id is not None:
+                with self._status_lock:
+                    if (
+                        not session_id
+                        or self.status.session_id != session_id
+                        or self.status.status != "waiting"
+                        or self.status.step != step
+                    ):
+                        return {"success": False, "message": "This gripper step is no longer active."}
+                    self.status.status = "capturing"
+                    self.status.message = "Reading the gripper position..."
+                    self._step_complete.set()
+                return {"success": True, "message": "Gripper position confirmed"}
+
             if not self.status.calibration_active:
                 return {"success": False, "message": "No calibration active"}
 
@@ -248,30 +271,46 @@ class CalibrationManager:
             logger.error(f"Error completing step: {e}")
             return {"success": False, "message": str(e)}
 
-    def stop_calibration_process(self) -> dict[str, Any]:
+    def stop_calibration_process(
+        self, *, session_id: str | None = None, robot_only: bool = False
+    ) -> dict[str, Any]:
         """Stop calibration process"""
         try:
-            if not self.status.calibration_active:
-                return {"success": False, "message": "No calibration active"}
+            with self._status_lock:
+                is_gripper = self.status.device_type == "human_gripper"
+                if (
+                    not self.status.calibration_active
+                    or (robot_only and is_gripper)
+                    or (session_id is not None and self.status.session_id != session_id)
+                ):
+                    return {"success": False, "message": "No calibration active"}
+                if (
+                    is_gripper
+                    and self.status.status == "capturing"
+                    and self.status.step == self.status.total_steps
+                ):
+                    return {"success": False, "message": "The gripper calibration is being saved."}
+                self.stop_calibration = True
+                self._recording_active = False
+                self.status.status = "stopping"
+                self.status.message = "Stopping calibration..."
+                self._step_complete.set()
+                thread = self.calibration_thread
 
             logger.info("Stopping calibration process...")
-            self.stop_calibration = True
-            self._recording_active = False
-            self._step_complete.set()  # Unblock any waiting step
+            if thread and thread.is_alive():
+                thread.join(timeout=5.0)
 
-            self._update_status(status="stopping", message="Stopping calibration...")
-
-            # Wait for thread to finish
-            if self.calibration_thread and self.calibration_thread.is_alive():
-                self.calibration_thread.join(timeout=5.0)
-
-            if self.calibration_thread and self.calibration_thread.is_alive():
+            if thread and thread.is_alive():
                 return {
                     "success": True,
                     "message": "Stopping calibration. The serial ports are still in use.",
                 }
 
-            self._cleanup_and_finish("Calibration stopped", status="idle")
+            with follower_lock:
+                # Preserve a restore error and avoid clearing a newly started calibration.
+                if self.calibration_thread is thread and self.get_status().status != "error":
+                    self._cleanup_and_finish("Calibration stopped", status="idle")
 
             logger.info("Calibration stop completed")
             return {"success": True, "message": "Calibration stopped"}
@@ -281,6 +320,32 @@ class CalibrationManager:
             # Force cleanup on error too
             self._cleanup_and_finish("Calibration stopped with error", status="error")
             return {"success": False, "message": str(e)}
+
+    def _confirm_gripper_position(self, instruction: str) -> None:
+        with self._status_lock:
+            if self.stop_calibration:
+                raise HumanGripperCalibrationCancelledError
+            self._step_complete.clear()
+            self.status.step += 1
+            self.status.status = "waiting"
+            self.status.message = instruction
+
+        # Release the port even if the browser closes during calibration.
+        if not self._step_complete.wait(timeout=300):
+            raise TimeoutError("Timed out waiting for the gripper position.")
+        if self.stop_calibration:
+            raise HumanGripperCalibrationCancelledError
+
+    def _human_gripper_worker(self, request: HumanGripperSetupConfig) -> None:
+        try:
+            path = calibrate_human_gripper(request, self._confirm_gripper_position)
+        except HumanGripperCalibrationCancelledError:
+            self._cleanup_and_finish("Calibration cancelled", status="idle")
+        except Exception as exc:
+            logger.exception("Human gripper calibration failed")
+            self._cleanup_and_finish(str(exc), status="error")
+        else:
+            self._cleanup_and_finish(f"Calibration saved to {path}", status="completed")
 
     def _calibration_worker(self, request: CalibrationRequest):
         """Worker thread for calibration process"""

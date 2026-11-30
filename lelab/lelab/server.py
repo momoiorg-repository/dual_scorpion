@@ -36,6 +36,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
+from lerobot.motors.human_gripper import HumanGripperSetupConfig, setup_human_gripper
+
 # Import our custom recording functionality
 from . import camera_reference, datasets as dataset_browser, record as _record
 
@@ -114,6 +116,7 @@ from .utils.config import (
     save_robot_port,
     save_robot_record,
 )
+from .utils.devices import follower_lock
 from .utils.hf_auth import cached_whoami, handle_hf_auth_status, handle_hf_login, shared_hf_api
 from .utils.system import (
     handle_get_cuda_status,
@@ -1042,9 +1045,9 @@ def start_calibration(request: CalibrationRequest):
 
 
 @app.post("/stop-calibration")
-def stop_calibration():
+def stop_calibration(session_id: str | None = None):
     """Stop calibration process"""
-    return calibration_manager.stop_calibration_process()
+    return calibration_manager.stop_calibration_process(session_id=session_id, robot_only=session_id is None)
 
 
 @app.get("/calibration-status")
@@ -1057,9 +1060,9 @@ def calibration_status():
 
 
 @app.post("/complete-calibration-step")
-def complete_calibration_step():
+def complete_calibration_step(step: int | None = None, session_id: str | None = None):
     """Complete the current calibration step"""
-    return calibration_manager.complete_step()
+    return calibration_manager.complete_step(step, session_id=session_id)
 
 
 @app.get("/calibration-configs/{device_type}")
@@ -1155,6 +1158,46 @@ def get_available_ports():
     except Exception as e:
         logger.error(f"Error getting available ports: {e}")
         return {"status": "error", "message": str(e)}
+
+
+@app.post("/setup-human-gripper")
+def setup_human_gripper_motor(request: HumanGripperSetupConfig) -> dict[str, str | int]:
+    """Set the motor ID and baud rate for a single HumanGripper."""
+    from . import replay, rollout, scorpion_mapping, teleoperate
+
+    busy_message = "Stop the current robot operation before setting up the gripper."
+    if not follower_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail=busy_message)
+    try:
+        if (
+            calibration_manager.get_status().calibration_active
+            or _record.recording_active
+            or replay.replay_active
+            or rollout.inference_active
+            or scorpion_mapping.mapping_active
+            or teleoperate.teleoperation_busy()
+        ):
+            raise HTTPException(status_code=409, detail=busy_message)
+        if request.port not in find_available_ports():
+            raise HTTPException(status_code=400, detail="The serial port is unavailable. Refresh the ports.")
+        baudrate = setup_human_gripper(request)
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        follower_lock.release()
+
+    return {"name": request.name, "motor_id": request.motor_id, "baudrate": baudrate}
+
+
+@app.post("/start-human-gripper-calibration")
+def start_human_gripper_calibration(request: HumanGripperSetupConfig) -> dict[str, Any]:
+    """Start a guided calibration for a single HumanGripper."""
+    if request.port not in find_available_ports():
+        raise HTTPException(status_code=400, detail="The serial port is unavailable. Refresh the ports.")
+    result = calibration_manager.start_calibration(request)
+    if not result["success"]:
+        raise HTTPException(status_code=409, detail=result["message"])
+    return result
 
 
 # Runs in a fresh Python — see _avfoundation_cameras_in_cv2_order for why.

@@ -35,14 +35,15 @@ import draccus
 
 from lerobot.cameras.opencv import OpenCVCameraConfig  # noqa: F401
 from lerobot.cameras.realsense import RealSenseCameraConfig  # noqa: F401
+from lerobot.motors.human_gripper import HumanGripperSetupConfig, calibrate_human_gripper
 from lerobot.robots import (  # noqa: F401
     Robot,
     RobotConfig,
     bi_openarm_follower,
     bi_rebot_b601_follower,
     bi_so_follower,
-    dual_scorpion_follower,
     bi_yam_follower,
+    dual_scorpion_follower,
     hope_jr,
     koch_follower,
     lekiwi,
@@ -80,21 +81,26 @@ class CalibrateConfig:
     teleop: TeleoperatorConfig | None = None
     robot: RobotConfig | None = None
     joints: str | None = None
+    human_gripper: HumanGripperSetupConfig | None = None
 
     def __post_init__(self) -> None:
-        if bool(self.teleop) == bool(self.robot):
-            raise ValueError("Choose either a teleop or a robot.")
+        if sum(device is not None for device in (self.teleop, self.robot, self.human_gripper)) != 1:
+            raise ValueError("Choose exactly one of teleop, robot, or human_gripper.")
         if self.joints is not None and not self.joints.strip():
             raise ValueError("--joints must be a comma-separated list of joints.")
+        if self.joints is not None and self.human_gripper is not None:
+            raise ValueError("The HumanGripper has one motor. Select it with `human_gripper.name`.")
 
     @property
-    def device(self) -> RobotConfig | TeleoperatorConfig:
-        """The one device config given on the CLI (`__post_init__` enforces exactly one)."""
+    def device(self) -> RobotConfig | TeleoperatorConfig | HumanGripperSetupConfig:
+        """The device config given on the CLI."""
         if self.robot is not None:
             return self.robot
         if self.teleop is not None:
             return self.teleop
-        raise ValueError("Choose either a teleop or a robot.")
+        if self.human_gripper is not None:
+            return self.human_gripper
+        raise ValueError("Choose exactly one of teleop, robot, or human_gripper.")
 
 
 @draccus.wrap()
@@ -102,11 +108,18 @@ def calibrate(cfg: CalibrateConfig) -> None:
     init_logging()
     logging.info(pformat(asdict(cfg)))
 
+    config = cfg.device
+    if isinstance(config, HumanGripperSetupConfig):
+        input(f"Connect only the {config.name} motor to the controller on {config.port} and press Enter.")
+        path = calibrate_human_gripper(config, lambda prompt: input(f"{prompt} Press Enter."))
+        print(f"Calibration saved to {path}")
+        return
+
     device: Robot | Teleoperator
-    if isinstance(cfg.device, RobotConfig):
-        device = make_robot_from_config(cfg.device)
-    elif isinstance(cfg.device, TeleoperatorConfig):
-        device = make_teleoperator_from_config(cfg.device)
+    if isinstance(config, RobotConfig):
+        device = make_robot_from_config(config)
+    else:
+        device = make_teleoperator_from_config(config)
 
     device.connect(calibrate=False)
 

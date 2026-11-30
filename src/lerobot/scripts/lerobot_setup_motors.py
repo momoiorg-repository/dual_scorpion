@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 import draccus
 
+from lerobot.motors.human_gripper import HumanGripperSetupConfig, setup_human_gripper
 from lerobot.robots import (  # noqa: F401
     Robot,
     RobotConfig,
@@ -63,40 +64,52 @@ class SetupConfig:
     teleop: TeleoperatorConfig | None = None
     robot: RobotConfig | None = None
     arm: str | None = None
+    human_gripper: HumanGripperSetupConfig | None = None
 
     def __post_init__(self) -> None:
-        if bool(self.teleop) == bool(self.robot):
-            raise ValueError("Choose either a teleop or a robot.")
+        if sum(device is not None for device in (self.teleop, self.robot, self.human_gripper)) != 1:
+            raise ValueError("Choose exactly one of teleop, robot, or human_gripper.")
         if self.arm is not None and self.arm not in ("left", "right", "both"):
             raise ValueError("`arm` must be one of: left, right, both.")
+        if self.arm is not None and self.human_gripper is not None:
+            raise ValueError("Select the side with `human_gripper.name`.")
 
     @property
-    def device(self) -> RobotConfig | TeleoperatorConfig:
-        """The one device config given on the CLI (`__post_init__` enforces exactly one)."""
+    def device(self) -> RobotConfig | TeleoperatorConfig | HumanGripperSetupConfig:
+        """The device config selected on the CLI."""
         if self.robot is not None:
             return self.robot
         if self.teleop is not None:
             return self.teleop
-        raise ValueError("Choose either a teleop or a robot.")
+        if self.human_gripper is not None:
+            return self.human_gripper
+        raise ValueError("Choose exactly one of teleop, robot, or human_gripper.")
 
 
 @draccus.wrap()
 def setup_motors(cfg: SetupConfig) -> None:
+    config = cfg.device
+    if isinstance(config, HumanGripperSetupConfig):
+        input(f"Connect only the {config.name} motor to the controller on {config.port} and press Enter.")
+        baudrate = setup_human_gripper(config)
+        print(f"{config.name} set to motor ID {config.motor_id} at {baudrate:,} baud.")
+        return
+
     device: Robot | Teleoperator
-    if isinstance(cfg.device, RobotConfig):
-        device = make_robot_from_config(cfg.device)
+    if isinstance(config, RobotConfig):
+        device = make_robot_from_config(config)
     else:
-        device = make_teleoperator_from_config(cfg.device)
+        device = make_teleoperator_from_config(config)
 
     setup = getattr(device, "setup_motors", None)
     if not callable(setup):
-        raise NotImplementedError(f"Device type '{cfg.device.type}' does not support motor setup.")
+        raise NotImplementedError(f"Device type '{config.type}' does not support motor setup.")
     if cfg.arm is None:
         setup()
-    elif cfg.device.type in ("dual_scorpion_follower", "dual_scorpion_leader"):
+    elif config.type in ("dual_scorpion_follower", "dual_scorpion_leader"):
         setup(arm=cfg.arm)
     else:
-        raise ValueError(f"`arm` option is not supported for device type '{cfg.device.type}'.")
+        raise ValueError(f"`arm` option is not supported for device type '{config.type}'.")
 
 
 def main():

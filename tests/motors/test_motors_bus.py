@@ -266,6 +266,16 @@ def test_setup_refuses_a_motor_of_another_model(bus):
         bus._find_single_motor("dummy_3")
 
 
+def test_setup_refuses_to_write_when_multiple_motors_respond(bus):
+    bus._bus.seed(9, "model_number", 5678)
+    bus._bus.seed(10, "model_number", 5678)
+
+    with pytest.raises(RuntimeError, match="Found multiple motors"):
+        bus.setup_motor("dummy_3")
+
+    assert bus._bus.setups == []
+
+
 def test_the_motor_search_tries_the_default_baudrate_then_the_factory_one(bus):
     """A motor already set up answers on the first try, a new one on the second; then the
     rest, in a fixed order."""
