@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useApi } from "@/contexts/ApiContext";
@@ -6,6 +6,7 @@ import MocopiCameraSettings, { CameraQuality, type CameraMetrics } from "./Mocop
 import type { ManagedCamera as Camera, ManagedCameraRole } from "@/lib/cameraConfig";
 import HardwareReplayDialog from "./HardwareReplayDialog";
 import TableCalibrationMeasurements from "./TableCalibrationMeasurements";
+import TablePivotWizard from "./TablePivotWizard";
 import EpisodeViewer from "@/components/dataset/EpisodeViewer";
 import { getEpisode, type EpisodeDetail } from "@/lib/datasetApi";
 import UrdfViewer from "@/components/UrdfViewer";
@@ -91,6 +92,8 @@ export default function MocopiRecording() {
   const [cameraTestBusy, setCameraTestBusy] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pivotOpen, setPivotOpen] = useState(false);
+  const tableCalibration = useRef<HTMLDetailsElement>(null);
   const [calibrationJob, setCalibrationJob] = useState({ command: "cad", side: "left", closed_cad_deg: "", view_mapping: "", fit: "", validation: "", recipe: "", measurement: "" });
   const [jobId, setJobId] = useState("");
   const [job, setJob] = useState<{ status: string; result?: unknown; error?: string } | null>(null);
@@ -163,12 +166,13 @@ export default function MocopiRecording() {
       const result = await api<Status>(root + path, body);
       if (useJob) { setJob({ status: "running" }); setJobId(result.id); }
       else { setId(result.id); setStatus(result); refresh(); }
+      return result;
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }, [api, refresh]);
   const phase = status?.current_phase;
   useEffect(() => {
-    if (!id || !phase) return;
+    if (!id || !phase || pivotOpen) return;
     const keydown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (event.repeat || event.ctrlKey || event.metaKey ||
@@ -178,7 +182,7 @@ export default function MocopiRecording() {
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [id, phase, run]);
+  }, [id, phase, pivotOpen, run]);
   function start() {
     try {
       if (cfg.mode === "mujoco") {
@@ -200,11 +204,18 @@ export default function MocopiRecording() {
         reference_points: marks });
     } catch (e) { setError((e as Error).message); }
   }
-  function captureCalibrationTake() {
+  function captureCalibrationTake(options?: { task: string; referenceId: string; seconds: number }) {
     const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
-    void run("/start", { ...rest, mode: "mocopi", raw_only: true, repo_id: "local/calibration-raw",
+    return run("/start", { ...rest, mode: "mocopi", raw_only: true, repo_id: "local/calibration-raw",
       num_episodes: 1, trim_end_s: 0, resume_dataset: false, grippers: {}, reference_points: [],
-      source_ip: source_ip || null });
+      source_ip: source_ip || null, ...(options && {
+        task: options.task, reference_id: options.referenceId, episode_time_s: options.seconds,
+        countdown_s: 3, reset_time_s: 0, preview: false, fake: cfg.mode === "mocopi" && cfg.fake,
+      }) });
+  }
+  function openPivotGuide() {
+    setError("");
+    setPivotOpen(true);
   }
   const control = (name: string) => void run("/sessions/" + id + "/" + name, {});
   const calibrationFields = {
@@ -244,8 +255,21 @@ export default function MocopiRecording() {
         <div><Link to="/" className="text-sm text-muted-foreground hover:underline">← LeLab</Link>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">Recording</h1>
           <p className="text-sm text-muted-foreground">Dual Scorpion With Camera · Simulation preview</p></div>
-        <div className="rounded-lg border px-3 py-2 text-sm">Simulation preview · Capture does not move the robot</div>
+        <div className="flex flex-wrap gap-2">
+          {cfg.mode !== "mujoco" && <Button variant="outline" onClick={openPivotGuide}>机上校正ガイド</Button>}
+          <div className="rounded-lg border px-3 py-2 text-sm">Simulation preview · Capture does not move the robot</div>
+        </div>
       </header>
+      <TablePivotWizard open={pivotOpen} setOpen={setPivotOpen} initialSide={cfg.side === "left" ? "left" : "right"}
+        initialReference={cfg.reference_id} api={api} baseUrl={baseUrl} status={status}
+        blocked={busySetup || cameraTestBusy || job?.status === "running"} captureError={error}
+        capture={captureCalibrationTake} stop={() => control("stop")}
+        continueCalibration={(side, reference, fit, validation) => {
+          setCfg(old => ({ ...old, mode: "human-gripper", side, reference_id: reference }));
+          setCalibrationJob(old => ({ ...old, command: "calibrate", side, fit, validation, closed_cad_deg: "", view_mapping: "" }));
+          const form = tableCalibration.current;
+          if (form) { form.open = true; form.scrollIntoView({ block: "start" }); }
+        }} />
       {(error || status?.error) && <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">{error || status?.error}</p>}
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(370px,0.85fr)_minmax(0,1.15fr)]">
         <fieldset disabled={busySetup} className={panel + " min-w-0 space-y-4"}>
@@ -417,10 +441,13 @@ export default function MocopiRecording() {
           </section>
         </div>
       </div>
-      <details className={panel + " space-y-3"}>
+      <details ref={tableCalibration} className={panel + " space-y-3"}>
         <summary className="cursor-pointer text-lg font-semibold">Table calibration</summary>
         <p className="text-sm text-muted-foreground">Calibrate in the Mocopi app first. For pivot takes keep the same fixed finger corner on the table-edge mark and tilt slowly in several directions.</p>
-        <Button variant="outline" size="sm" disabled={busySetup || !cfg.reference_id} onClick={captureCalibrationTake}>Record calibration take</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={openPivotGuide}>机上校正ガイド</Button>
+          <Button variant="outline" size="sm" disabled={busySetup || !cfg.reference_id} onClick={() => void captureCalibrationTake()}>Record calibration take</Button>
+        </div>
         {status?.settings.raw_only && status.saved_episodes > 0 && <p className="text-sm">Raw folder · {status.episodes.find(row => row.status === "accepted")?.raw}</p>}
         <div className={fields}>
           <Field label="Calibration step"><select className={inputStyle} value={calibrationJob.command}

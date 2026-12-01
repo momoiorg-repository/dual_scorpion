@@ -17,9 +17,10 @@ GUI は新しい Dataset を `HF_LEROBOT_HOME/<repo-id>` に保存します。Ra
 
 1. Mocopi アプリで標準校正を済ませます。UDP 宛先を LeLab が動いている PC に設定します。
 2. [机上校正](human_gripper_calibration.md)に従い、固定指外角、基準線、ロボット Base 座標の基準点を確認します。
-3. **Table calibration → CAD contact guide** で左右の接触点画像を確認します。**Record calibration take** または `mocopi-dataset capture` で別々に撮り、**Fit and validate pivot takes** に2つの Raw パスを入力します。
-4. 姿勢、World、開口角の計測は現物で行い、[机上校正手順](human_gripper_quickstart.md)の `human-gripper-table-wizard` か測定レシピを使います。**Enter table measurements** に計測した時刻・座標・角度を入力すれば、その場でレシピを生成して同じ校正処理を実行します。既存レシピも指定できます。この画面から生成する校正は片腕単位です。双腕の場合は既存の双腕レシピを指定します。**Independent rigidity validation** に未使用の計測 JSON を指定できます。
-5. **Calibration JSON** に検証済みの JSON を選び、**Inspect calibration** を開いて、モデル、Calibration ID、接触点、オフセット、位置と角度の検証結果を確認します。Mocopi の Reset やセンサー再装着後は、World と現物の整合を再検証します。
+3. **Recording → 机上校正ガイド** を開きます。右または左を選び、**CADの赤い角を表示** を押します。固定指の赤い角を、机の上面が終わるところのテープ印に当てます。グリッパー本体は机の外の空間に出します。CAD図は傾けた姿勢の例です。同じ角が触れ続けるなら、垂直に近い姿勢から始められます。
+4. 同じ角を印に保ち、画面の順に持ち手を左右・前後・斜めへゆっくり往復させます。推定用25秒と検証用25秒を撮り、**2本を比較して判定** を押します。画面が2つの Raw フォルダーを引き継ぎます。ここでは校正用の Mocopi と有効なカメラの Raw を保存します。LeRobot のタスクエピソードは通常の収録画面から作成します。
+5. Pivot の合格後は **次へ · 机の位置と向きを合わせる** で残りの計測へ進みます。[机上校正手順](human_gripper_quickstart.md)に沿って現物を測定し、**Enter table measurements** から登録します。既存レシピと `human-gripper-table-wizard` も使えます。この画面から生成する校正は片腕単位です。双腕の場合は既存の双腕レシピを指定します。**Independent rigidity validation** に未使用の計測 JSON を指定できます。
+6. **Calibration JSON** に検証済みの JSON を選び、**Inspect calibration** を開いて、モデル、Calibration ID、接触点、オフセット、位置と角度の検証結果を確認します。Mocopi の Reset やセンサー再装着後は、World と現物の整合を再検証します。
 
 ## 物理カメラの設定と同時テスト
 
