@@ -4,6 +4,7 @@ import math
 import xml.etree.ElementTree as ET
 from threading import Event
 from unittest.mock import Mock
+from urllib.parse import urljoin
 
 import pytest
 
@@ -201,13 +202,24 @@ def test_dual_calibration_writes_each_bus_and_prefixed_file(tmp_path):
 
 
 def test_bundled_urdf_and_measured_coordinates(client):
-    response = client.get("/scorpion-urdf/scorpion.urdf")
+    model_url = "/scorpion-urdf/scorpion.urdf"
+    response = client.get(model_url)
     assert response.status_code == 200
     urdf = ET.fromstring(response.content)
-    names = {joint.attrib["name"] for joint in urdf.findall("./joint")}
-    assert {f"joint{i}_{side}" for side in ("L", "R") for i in range(8)} <= names
-    mesh = urdf.find(".//visual/geometry/mesh").attrib["filename"]
-    assert int(client.head(f"/scorpion-urdf/{mesh}").headers["content-length"]) > 128
+    assert urdf.attrib["name"] == "scorpion_wrist_cameras"
+    assert {joint.attrib["name"] for joint in urdf.findall("./joint[@type='continuous']")} == {
+        f"joint{i}_{side}" for side in ("L", "R") for i in range(8)
+    }
+    for side in ("l", "r"):
+        mount = urdf.find(f"./joint[@name='{side}_wrist_camera_mount']")
+        assert mount.attrib["type"] == "fixed"
+        assert mount.find("parent").attrib["link"] == f"{side}_link_7"
+        assert urdf.find(f"./link[@name='{side}_wrist_camera_optical_frame']") is not None
+    meshes = {mesh.attrib["filename"] for mesh in urdf.findall(".//visual/geometry/mesh")}
+    for mesh in meshes:
+        asset = client.head(urljoin(model_url, mesh))
+        assert asset.status_code == 200, mesh
+        assert int(asset.headers["content-length"]) > 128, mesh
 
     frame = scorpion_joint_frame(
         {"left_joint0.pos": 10, "right_joint0.pos": 10, "left_gripper.pos": 25},

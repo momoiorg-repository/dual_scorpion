@@ -16,6 +16,8 @@ flowchart TD
 
 ## 実行
 
+治具不要の **With Camera 版**は [片腕 Quick Start](human_gripper_quickstart.md) を使います。校正の `method` が `with_camera_table` の場合、Reference Check JSON の最上位に `"point_kind": "contact"` を入れます。各点の `robot_point_m` は固定指外角が当たる Base XYZ です。変換のチェックは `p_base_contact = T_base_tcp @ p_tcp_contact` を比較し、IK は `T_base_tcp` を目標にします。Dataset・Plan・Cube 検証・事前検証には With Camera モデルの識別情報が引き継がれます。従来の手動／専用治具レシピと Reference Check は従来どおり固定 TCP の座標を取ります。
+
 まず [固定 TCP の校正](human_gripper_calibration.md) を完了し、[収録ポートのひな型](../config/mocopi/human_gripper_capture.example.yaml) をコピーして両側のコントローラー、モーターファイル、センサー ID、マウント ID を指定します。録画開始後、既知の非共線な3点へ TCP を当てて時刻と点の Base 座標を記録し、その後にタスクを始めます。各点を取得できる秒数とタスク開始・終了秒は、セッション基準の `timestamp_s` で記録します。
 
 ```bash

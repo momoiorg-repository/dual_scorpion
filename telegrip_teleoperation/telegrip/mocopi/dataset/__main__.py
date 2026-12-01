@@ -504,7 +504,7 @@ def main():
         elif args.command == "verify":
             from .verify import verify_dataset
 
-            result = verify_dataset(args.dataset, sample_frames=args.sample_frames)
+            result = verify_dataset(args.dataset, sample_frames=args.sample_frames, config=config)
             if args.output:
                 output = Path(args.output)
                 output.parent.mkdir(parents=True, exist_ok=True)

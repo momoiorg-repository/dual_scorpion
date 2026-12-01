@@ -2,12 +2,14 @@
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import yaml
+from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "telegrip_teleoperation"))
 from telegrip.mocopi.agent.scene import SceneGeometry
@@ -1019,7 +1021,9 @@ def test_initial_transition_evaluation_reports_modeled_collisions(tmp_path):
         assert transition["steps"] >= 40
         assert len(transition["samples"]) == transition["steps"] + 1
         assert set(transition["samples"][0]["tcp_world_z_m"]) == {"left", "right"}
-        assert len(transition["samples"][0]["link_min_world_z_m"]) == 16
+        heights = transition["samples"][0]["link_min_world_z_m"]
+        assert len(heights) == 18
+        assert {"l_wrist_camera_link", "r_wrist_camera_link"} <= heights.keys()
         assert all(row["table_clearance_m"] is None for row in transition["samples"])
     finally:
         simulation.close()
@@ -1041,6 +1045,44 @@ def test_measured_table_margin_checks_clearance_before_contact(tmp_path, replay_
         assert check["collision"]["count"] == 0
         assert check["table_clearance_m"] == pytest.approx(0.005, abs=0.0001)
         assert check["clearance_violations"] == ["measured-workbench"]
+    finally:
+        geometry.simulation.close()
+
+
+def test_measured_obstacle_clearance_includes_fixed_wrist_camera(replay_scene):
+    pytest.importorskip("mujoco")
+    config = load_config(CONFIG)["robot"]
+    joints = {side: np.zeros(7) for side in ("left", "right")}
+    geometry = ReplayGeometry.build(config, [], replay_scene)
+    try:
+        geometry.check_pose(joints)
+        sim = geometry.simulation
+        lens = sim.model.geom("r_wrist_camera_lens_barrel")
+        orientation = sim.data.geom_xmat[lens.id].reshape(3, 3).copy()
+        outside_lens = sim.data.geom_xpos[lens.id] + orientation[:, 2] * (lens.size[1] + 0.001)
+    finally:
+        geometry.simulation.close()
+
+    # Use the same box-relative axes as the lens, with 5 mm between their faces.
+    obstacle = replace(
+        replay_scene.obstacles[0],
+        name="camera-test",
+        center_m=tuple(outside_lens + orientation[:, 2] * 0.005),
+        half_size_m=(0.001, 0.001, 0.001),
+        rotation_xyzw=tuple(Rotation.from_matrix(orientation).as_quat()),
+    )
+    scene = replace(replay_scene, obstacles=(obstacle, *replay_scene.obstacles[1:]))
+    geometry = ReplayGeometry.build(config, [], scene)
+    try:
+        check = geometry.check_pose(joints)
+        assert check["table_clearance_m"] == pytest.approx(0.005, abs=0.0001)
+        assert check["clearance_violations"] == ["measured-camera-test"]
+        assert check["collision"]["count"] == 0
+        sim = geometry.simulation
+        sim.model.body("obstacle/measured-camera-test").pos[:] -= 0.006 * orientation[:, 2]
+        collision = geometry.check_pose(joints)["collision"]
+        assert set(collision["body_pairs"]) == {"obstacle/measured-camera-test|r_wrist_camera_link"}
+        assert collision["categories"]["obstacle"] > 0
     finally:
         geometry.simulation.close()
 

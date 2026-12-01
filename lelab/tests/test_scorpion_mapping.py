@@ -80,7 +80,7 @@ def test_mapping_session_connects_follower_disables_torque_and_reads(client, moc
 def test_save_mapping_from_wizard_creates_verified_yaml_and_links_robot(
     client, tmp_path, tmp_lerobot_home, mock_follower, monkeypatch
 ):
-    model_dir = tmp_path / "dual_scorpion_Full_urdf" / "default"
+    model_dir = tmp_path / "dual_scorpion_Full_urdf" / "with_camera"
     mapping_dir = tmp_path / "config" / "mocopi" / "hardware"
     (model_dir / "mujoco").mkdir(parents=True)
     xml_copy = model_dir / "mujoco" / "scorpion.xml"

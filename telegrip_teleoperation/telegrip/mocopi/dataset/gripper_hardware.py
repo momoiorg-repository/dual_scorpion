@@ -158,11 +158,38 @@ def prepare(
     gripper_speed_s,
     cube_report=None,
     speed_factor=1.0,
+    rigidity_report=None,
 ):
     if not (0 < speed_deg_s <= 15 and 0 < gripper_speed_s <= 30):
         raise ValueError("Use an arm speed up to 15 deg/s and gripper speed up to 30 percent/s")
     times, _, evidence = dataset_trajectory(dataset, plan)
     profile = safety_profile(limits)
+    table_method = calibration.get("method") == "with_camera_table"
+    rigidity_sha = None
+    acceleration_limit = profile.get("max_arm_acceleration_deg_s2")
+    if table_method:
+        if not rigidity_report:
+            raise ValueError("With Camera table preflight requires an independent --rigidity-report")
+        rigid = json.loads(Path(rigidity_report).read_text())
+        if (
+            rigid.get("calibration_id") != calibration["calibration_id"]
+            or rigid.get("evidence") != "real"
+            or not rigid.get("passes")
+        ):
+            raise ValueError(
+                "Independent physical table rigidity validation did not pass for this calibration"
+            )
+        for side in plan.get("active_sides", SIDES):
+            rows = [row for row in rigid.get("conditions", {}).values() if row.get("side") == side]
+            if len(rows) < 2 or any(
+                not row.get("passes")
+                or (row.get("independent_robot_point_error_m") or {}).get("samples", 0) < 3
+                for row in rows
+            ):
+                raise ValueError(f"{side}: independently measure three Base contact points per condition")
+        rigidity_sha = bundle.digest(rigidity_report)
+        if acceleration_limit is None or not np.isfinite(acceleration_limit) or acceleration_limit <= 0:
+            raise ValueError("Set a measured positive max_arm_acceleration_deg_s2 in the follower limits")
     report = pipeline.preflight(
         config,
         plan,
@@ -175,6 +202,20 @@ def prepare(
         gripper_speed_s=gripper_speed_s,
         speed_factor=speed_factor,
     )
+    acceleration = {}
+    if acceleration_limit is not None and report["native_commands"] is not None:
+        if not np.isfinite(acceleration_limit) or acceleration_limit <= 0:
+            raise ValueError("Arm acceleration limit must be positive and finite")
+        for side in SIDES:
+            angles = np.asarray([row[side][:7] for row in report["native_commands"]])
+            velocity = np.diff(angles, axis=0) * plan["fps"] * speed_factor
+            changes = np.diff(velocity, axis=0, prepend=np.zeros((1, 7)), append=np.zeros((1, 7)))
+            acceleration[side] = float(np.abs(changes).max() * plan["fps"] * speed_factor)
+            if acceleration[side] > acceleration_limit:
+                report["issues"].append({"side": side, "reason": "measured arm acceleration limit exceeded"})
+        if report["issues"]:
+            report["status"] = "failed"
+            report["native_commands"] = None
     if report["native_commands"] is not None:
         document = load_mapping(mapping)["document"]
         sim = FullMujocoSimulation(
@@ -207,6 +248,8 @@ def prepare(
             "limits_sha256": bundle.digest(Path(limits)),
             "robot_id": robot_id,
             "cube_report_sha256": cube_sha,
+            "rigidity_report_sha256": rigidity_sha,
+            "max_native_arm_acceleration_deg_s2": acceleration,
             "speed_deg_s": speed_deg_s,
             "speed_factor": speed_factor,
             "gripper_speed_percent_s": gripper_speed_s,

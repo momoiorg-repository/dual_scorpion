@@ -143,6 +143,7 @@ def rigid_check(config, calibration, measurements):
         session = Session(path.parent / condition["session"])
         sha = bundle.digest(session.root / "mocopi.jsonl")
         validation_hashes = {row["sha256"] for row in profile["pivot"]["captures"]}
+        validation_hashes.update(calibration.get("observation_sha256s", ()))
         if sha in identities or sha in validation_hashes or sha != condition["mocopi_sha256"]:
             raise ValueError("Each condition needs a separate capture not used in calibration")
         identities.add(sha)
@@ -152,7 +153,18 @@ def rigid_check(config, calibration, measurements):
         ):
             raise ValueError("Rigid validation uses the same stable World and evidence class")
         bundle.check_sequence(session.motion)
-        known = transforms([row["world_tcp_pose"] for row in condition["poses"]])
+        on_table = calibration.get("method") == "with_camera_table"
+        if on_table:
+            from .table_calibration import contact_from_tcp, known_table_pose
+
+        known = transforms(
+            [
+                known_table_pose(calibration, row, side)
+                if on_table and ("tcp_axes_along_table_xz" in row or "alignment_axes_along_table_xz" in row)
+                else row["world_tcp_pose"]
+                for row in condition["poses"]
+            ]
+        )
         wrist = np.asarray(
             [
                 bundle.world_bones_at(
@@ -169,13 +181,29 @@ def rigid_check(config, calibration, measurements):
         rotation_error = np.rad2deg((Rotation.from_matrix(fit[:3, :3]).inv() * r).magnitude())
         position_error = np.linalg.norm(implied[:, :3, 3] - fit[:3, 3], axis=1)
         predicted_base = np.asarray(calibration["robot_from_world"]) @ wrist @ fit
-        base_errors = []
+        base_errors, measured_base = [], []
         for row, predicted in zip(condition["poses"], predicted_base, strict=True):
             if "robot_point_m" in row:
                 measured = np.asarray(row["robot_point_m"], dtype=float)
                 if measured.shape != (3,) or not np.isfinite(measured).all():
                     raise ValueError("Measured base points must be finite XYZ")
-                base_errors.append(float(np.linalg.norm(measured - predicted[:3, 3])))
+                if on_table:
+                    fit_points = np.asarray(calibration["registration"]["fit_robot_points_m"])
+                    if np.any(np.linalg.norm(fit_points - measured, axis=1) < 1e-5):
+                        raise ValueError(
+                            "Use Base marks withheld from table registration for rigidity validation"
+                        )
+                    point = contact_from_tcp(predicted, profile)
+                else:
+                    point = predicted[:3, 3]
+                measured_base.append(measured)
+                base_errors.append(float(np.linalg.norm(measured - point)))
+        if on_table and measured_base:
+            points = np.asarray(measured_base)
+            if len(points) < 3 or np.linalg.matrix_rank(points - points.mean(axis=0), tol=1e-4) < 2:
+                raise ValueError(
+                    "Table rigidity needs three noncollinear held-out Base contact points per condition"
+                )
         limits = np.array([data["max_position_m"], data["max_orientation_deg"]], dtype=float)
         if not np.isfinite(limits).all() or (limits <= 0).any():
             raise ValueError("Choose positive rigidity tolerances before recording")

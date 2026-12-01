@@ -1642,6 +1642,21 @@ class SPAStaticFiles(StaticFiles):
 
 # Serve the synchronized model in place so its URDF and relative mesh paths stay paired.
 app.mount(
+    "/scorpion-urdf/meshes",
+    StaticFiles(directory=SCORPION_MODEL_DIR.parent / "default/urdf/meshes", check_dir=False),
+    name="scorpion-meshes",
+)
+@app.api_route("/scorpion-urdf/scorpion.urdf", methods=["GET", "HEAD"], include_in_schema=False)
+def scorpion_urdf():
+    model = SCORPION_MODEL_DIR / "urdf/scorpion.urdf"
+    if not model.is_file():
+        raise HTTPException(status_code=404, detail="Scorpion URDF is unavailable")
+    # Keep shared meshes relative to the existing browser URL.
+    content = model.read_bytes().replace(b'filename="../../default/urdf/meshes/', b'filename="meshes/')
+    return Response(content, media_type="application/xml")
+
+
+app.mount(
     "/scorpion-urdf",
     StaticFiles(directory=SCORPION_MODEL_DIR / "urdf", check_dir=False),
     name="scorpion-urdf",

@@ -103,13 +103,19 @@ def check_pose_step(previous, current, limits):
             raise ValueError(f"Discontinuous source pose for bone {bone}; check reset, lag or tracking")
 
 
-def _pivot_record(path, side, epoch, evidence, config):
+def _pivot_record(path, side, epoch, evidence, config, *, window=None):
     session = Session(path)
     if world_context(session) != epoch or session.meta["source"] != evidence:
         raise ValueError("Pivot recording world/source does not match the recipe")
     check_sequence(session.motion)
-    result, previous, missing = [], None, 0
-    for stamp in session.motion_times:
+    stamps = session.motion_times
+    if window is not None:
+        start, end = window
+        if not np.isfinite([start, end]).all() or not stamps[0] <= start < end <= stamps[-1]:
+            raise ValueError("Pivot crop must be within the raw motion timestamp range")
+        stamps = stamps[(stamps >= start) & (stamps <= end)]
+    result, previous, missing, used = [], None, 0, []
+    for stamp in stamps:
         try:
             bones, _ = world_bones_at(session, stamp, config["tracking"]["max_pair_dt_s"], [BONES[side]])
         except ValueError:
@@ -117,10 +123,15 @@ def _pivot_record(path, side, epoch, evidence, config):
             continue
         check_pose_step(previous, bones, config["tracking"])
         result.append(bones[BONES[side]])
+        used.append(float(stamp))
         previous = bones
-    if missing > 0.2 * len(session.motion_times):
+    if missing > 0.2 * len(stamps):
         raise ValueError("Too many unsynchronized pivot frames")
-    return result, {"sha256": digest(session.root / "mocopi.jsonl"), "skipped": missing}
+    return result, {
+        "sha256": digest(session.root / "mocopi.jsonl"),
+        "skipped": missing,
+        **({"timestamps_s": used} if window is not None else {}),
+    }
 
 
 def _sample_poses(recipe_rows):
@@ -155,9 +166,15 @@ def _validate_angle(mapping):
     }
 
 
-def build_calibration(config, recipe_path, output):
+def build_calibration(config, recipe_path, output, *, report_dir=None):
     recipe_path = Path(recipe_path).resolve()
     recipe = yaml.safe_load(recipe_path.read_text())
+    if recipe.get("method") == "with_camera_table":
+        from .table_calibration import calibrate
+
+        return calibrate(config, recipe, recipe_path, output, report_dir=report_dir)
+    if report_dir is not None:
+        raise ValueError("--report-dir is available for the With Camera table calibration")
     epoch = recipe["world"]
     evidence = recipe["evidence"]
     if evidence not in ("real", "fake") or not epoch.get("reference_id"):
@@ -249,6 +266,10 @@ def load_calibration(path, config):
     validate_pose(value["robot_from_world"])
     for profile in value["sides"].values():
         validate_pose(profile["source_from_tcp"])
+    if value.get("method") == "with_camera_table":
+        from .table_calibration import validate_provenance
+
+        validate_provenance(config, value)
     value["calibration_id"] = expected
     return value
 

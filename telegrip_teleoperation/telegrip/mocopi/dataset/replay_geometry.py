@@ -27,32 +27,32 @@ class ReplayGeometry:
         self.joint_ids = {
             side: [model.joint(f"joint{i}_{suffix}").id for i in range(7)] for side, suffix in SUFFIX.items()
         }
-        self.link_vertices = {}
+        self.link_geoms = {}
         self.geom_vertices = {}
-        arm_geom_ids = []
-        for suffix in SUFFIX.values():
-            for index in range(1, 9):
-                name = f"{suffix.lower()}_link_{index}"
-                body_id = model.body(name).id
+        self.arm_sides = {}
+        geom_type = simulation.mujoco.mjtGeom
+        for side, suffix in SUFFIX.items():
+            arm_links = [model.body(f"{suffix.lower()}_link_{index}").id for index in range(1, 9)]
+            # Fixed wrist cameras inherit the weld ID of their moving wrist link.
+            for body_id in np.flatnonzero(np.isin(model.body_weldid, arm_links)):
+                name = model.body(int(body_id)).name
                 geom_ids = np.flatnonzero((model.geom_bodyid == body_id) & (model.geom_contype != 0))
-                vertices = []
+                if not geom_ids.size:
+                    if body_id in arm_links:
+                        raise ValueError(f"No Full-CAD collision geometry for {name}")
+                    continue
                 for geom_id in geom_ids:
-                    if model.geom_type[geom_id] == simulation.mujoco.mjtGeom.mjGEOM_MESH:
+                    if model.geom_type[geom_id] == geom_type.mjGEOM_MESH:
                         mesh = model.geom_dataid[geom_id]
                         start, count = model.mesh_vertadr[mesh], model.mesh_vertnum[mesh]
-                        rotation = Rotation.from_quat(model.geom_quat[geom_id], scalar_first=True)
-                        points = rotation.apply(model.mesh_vert[start : start + count]) + model.geom_pos[geom_id]
-                        self.geom_vertices[geom_id] = points
-                        vertices.append(points)
-                    else:
+                        self.geom_vertices[geom_id] = model.mesh_vert[start : start + count]
+                    elif model.geom_type[geom_id] not in (geom_type.mjGEOM_BOX, geom_type.mjGEOM_CYLINDER):
                         raise ValueError(
                             f"Unsupported arm collision geometry: {model.geom(int(geom_id)).name}"
                         )
-                if not vertices:
-                    raise ValueError(f"No Full-CAD collision mesh for {name}")
-                self.link_vertices[name] = (body_id, np.concatenate(vertices))
-                arm_geom_ids.extend(geom_ids)
-        self.arm_geom_ids = np.asarray(arm_geom_ids)
+                self.link_geoms[name] = geom_ids
+                self.arm_sides[name] = side
+        self.arm_geom_ids = np.concatenate(list(self.link_geoms.values()))
         self.obstacles = {
             name: (item.role, model.geom(f"obstacle/{name}/box").id)
             for name, item in _measured_obstacles(self.scene).items()
@@ -94,7 +94,11 @@ class ReplayGeometry:
                 category = "obstacle"
             elif first == "world" or second == "world":
                 category = "floor"
-            elif first.startswith("l_link_") and second.startswith("r_link_"):
+            elif (
+                first in self.arm_sides
+                and second in self.arm_sides
+                and self.arm_sides[first] != self.arm_sides[second]
+            ):
                 category = "inter_arm"
             else:
                 category = "self"
@@ -142,12 +146,27 @@ class ReplayGeometry:
         return report
 
     def _link_heights(self):
-        data = self.simulation.data
-        result = {}
-        for name, (body_id, vertices) in self.link_vertices.items():
-            local_to_world_z = data.xmat[body_id].reshape(3, 3)[2]
-            result[name] = float((vertices @ local_to_world_z).min() + data.xpos[body_id, 2])
-        return result
+        origin = np.zeros(3)
+        z_axis = np.array([[0.0], [0.0], [1.0]])
+        return {
+            name: float(min(self._projection_bounds(geom_id, origin, z_axis)[0][0] for geom_id in geom_ids))
+            for name, geom_ids in self.link_geoms.items()
+        }
+
+    def _projection_bounds(self, geom_id, origin, axes):
+        sim = self.simulation
+        center = (sim.data.geom_xpos[geom_id] - origin) @ axes
+        local_axes = sim.data.geom_xmat[geom_id].reshape(3, 3).T @ axes
+        if geom_id in self.geom_vertices:
+            projection = self.geom_vertices[geom_id] @ local_axes
+            return center + projection.min(axis=0), center + projection.max(axis=0)
+
+        size = sim.model.geom_size[geom_id]
+        if sim.model.geom_type[geom_id] == sim.mujoco.mjtGeom.mjGEOM_BOX:
+            extent = np.abs(local_axes).T @ size
+        else:  # Cylinder, with the local Z axis along its length.
+            extent = size[0] * np.linalg.norm(local_axes[:2], axis=0) + size[1] * np.abs(local_axes[2])
+        return center - extent, center + extent
 
     def tcp_pose(self, side):
         data = self.simulation.data
@@ -176,13 +195,12 @@ class ReplayGeometry:
             if not np.isfinite(distance):
                 raise ValueError("MuJoCo returned a non-finite obstacle distance")
             if distance == 0.0:
-                # Mesh–box distance can round to zero even for disjoint shapes.
+                # Distance can round to zero even for disjoint shapes.
                 # A separating box axis proves at least this much clearance.
-                body = sim.model.geom_bodyid[geom_id]
-                world = self.geom_vertices[geom_id] @ sim.data.xmat[body].reshape(3, 3).T + sim.data.xpos[body]
-                local = (world - positions[obstacle_id]) @ sim.data.geom_xmat[obstacle_id].reshape(3, 3)
+                axes = sim.data.geom_xmat[obstacle_id].reshape(3, 3)
+                lower, upper = self._projection_bounds(geom_id, positions[obstacle_id], axes)
                 half_size = sim.model.geom_size[obstacle_id, :3]
-                gap = np.maximum(local.min(axis=0) - half_size, -half_size - local.max(axis=0))
+                gap = np.maximum(lower - half_size, -half_size - upper)
                 distance = max(0.0, float(np.max(gap)))
             clearance = min(clearance, distance)
         return clearance

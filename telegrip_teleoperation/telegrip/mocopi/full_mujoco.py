@@ -396,7 +396,7 @@ class FullMujocoSimulation:
             if (
                 ignore_fixed_obstacle_contacts
                 and (first_body.startswith("obstacle/") or second_body.startswith("obstacle/"))
-                and not (self.model.body_dofnum[first_body_id] or self.model.body_dofnum[second_body_id])
+                and not (self.model.body_weldid[first_body_id] or self.model.body_weldid[second_body_id])
             ):
                 continue  # The fixed base can be mounted on or through the table.
             contacts.append(

@@ -9,6 +9,7 @@ import sys
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -351,12 +352,29 @@ def doctor(cfg):
     import importlib.util
 
     def mesh_state(model_path):
-        """Detect a missing mesh folder and un-pulled Git LFS pointers."""
-        mesh = Path(model_path).parent / "meshes" / "visual" / "base_link.obj"
-        if not mesh.is_file():
+        """Check the files referenced by the MJCF mesh assets."""
+        path = Path(model_path).resolve()
+        if not path.is_file():
             return "missing"
-        with mesh.open("rb") as file:
-            return "lfs_pointer" if file.read(64).startswith(b"version https://git-lfs") else "ok"
+        try:
+            model = ET.parse(path).getroot()
+        except ET.ParseError:
+            return "invalid_xml"
+        compiler = model.find("compiler")
+        mesh_dir = path.parent
+        if compiler is not None:
+            mesh_dir /= compiler.get("meshdir", compiler.get("assetdir", ""))
+        for mesh in model.findall("asset/mesh[@file]"):
+            filename = Path(mesh.attrib["file"])
+            if compiler is not None and compiler.get("strippath") == "true":
+                filename = Path(filename.name)
+            try:
+                with (mesh_dir / filename).open("rb") as file:
+                    if file.read(64).startswith(b"version https://git-lfs"):
+                        return "lfs_pointer"
+            except FileNotFoundError:
+                return "missing"
+        return "ok"
 
     full_model = cfg["robot"].get("mujoco_full_model")
     visual_urdf = cfg["robot"].get("visual_urdf")

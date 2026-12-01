@@ -18,6 +18,28 @@ def add_commands(sub):
     )
     calibration.add_argument("--recipe", required=True)
     calibration.add_argument("--output", required=True)
+    calibration.add_argument("--report-dir", help="New directory for With Camera table diagnostics")
+    guide = sub.add_parser("human-gripper-table-cad", help="Find and visualize the fixed With Camera contact")
+    wizard = sub.add_parser(
+        "human-gripper-table-wizard", help="Guide tabletop calibration without a new fixture"
+    )
+    for entry in (guide, wizard):
+        entry.add_argument("--side", choices=tuple(BONES), required=entry is guide)
+        entry.add_argument("--closed-cad-deg", type=float, required=entry is guide)
+        entry.add_argument("--support", choices=("edge", "plane"), default="edge")
+    guide.add_argument("--output", required=True)
+    wizard.add_argument("--work-dir", required=True)
+    wizard.add_argument(
+        "--record-pivot", action="store_true", help="Prompt before recording Mocopi and camera"
+    )
+    wizard.add_argument("--duration", type=float, default=25)
+    table_pivot = sub.add_parser("human-gripper-table-pivot", help="Fit and plot a contact-only pivot")
+    for option in ("fit", "validation", "output"):
+        table_pivot.add_argument(f"--{option}", required=True)
+    table_pivot.add_argument("--side", choices=tuple(BONES), required=True)
+    table_pivot.add_argument("--max-contact-mm", type=float, default=5)
+    table_pivot.add_argument("--fit-crop-s", type=float, nargs=2)
+    table_pivot.add_argument("--validation-crop-s", type=float, nargs=2)
     pivot = sub.add_parser(
         "human-gripper-pivot", help="Fit an offset from separate calibration and validation recordings"
     )
@@ -45,6 +67,9 @@ def add_commands(sub):
         run.add_argument("--start-s", type=float)
         run.add_argument("--end-s", type=float)
         run.add_argument("--obstacles")
+        run.add_argument(
+            "--phases", help="JSON/YAML with pre_grasp/grasp/lift/place raw timestamp_s intervals"
+        )
         run.add_argument("--side", choices=tuple(BONES), help="Fit one arm and keep the other parked")
         run.add_argument("--park-deg", type=float, nargs=8, metavar="DEG")
         run.add_argument(
@@ -101,6 +126,9 @@ def add_commands(sub):
         entry.add_argument("--max-gripper-speed-percent-s", type=float, required=True)
         entry.add_argument("--dataset", required=entry is live)
         entry.add_argument("--cube-report")
+        entry.add_argument(
+            "--rigidity-report", help="Independent Base contact validation for table calibration"
+        )
         entry.add_argument("--speed-factor", type=float, default=None, required=entry is live)
     for option in ("left-port", "right-port", "reviewed-preflight", "confirm-robot"):
         live.add_argument(f"--{option}", required=True)
@@ -154,7 +182,26 @@ def evaluate_trials(path):
 def dispatch(args, config):
     command = args.command
     if command == "human-gripper-calibrate":
-        return bundle.build_calibration(config, args.recipe, args.output)
+        return bundle.build_calibration(config, args.recipe, args.output, report_dir=args.report_dir)
+    if command.startswith("human-gripper-table-"):
+        from . import table_wizard
+
+        if command == "human-gripper-table-wizard":
+            return table_wizard.wizard(config, args)
+        if command == "human-gripper-table-cad":
+            return table_wizard.cad_guide(
+                config, args.output, side=args.side, closed=args.closed_cad_deg, support=args.support
+            )
+        return table_wizard.pivot_preview(
+            config,
+            args.fit,
+            args.validation,
+            args.side,
+            args.max_contact_mm / 1000,
+            args.fit_crop_s,
+            args.validation_crop_s,
+            output=args.output,
+        )
     if command == "human-gripper-check-calibration":
         return bundle.load_calibration(args.calibration, config)
     if command == "human-gripper-pose-at":
@@ -198,6 +245,7 @@ def dispatch(args, config):
             side=args.side,
             park=args.park_deg,
             strict_sync=args.strict_sync,
+            phases_path=args.phases,
         )
     if command == "human-gripper-audit-contacts":
         from .contact_audit import audit
@@ -246,6 +294,7 @@ def dispatch(args, config):
             gripper_speed_s=args.max_gripper_speed_percent_s,
             cube_report=args.cube_report,
             speed_factor=args.speed_factor if args.speed_factor is not None else 1.0,
+            rigidity_report=args.rigidity_report,
         )
         if live:
             path = Path(args.output)
@@ -273,10 +322,13 @@ def dispatch(args, config):
                 raise RuntimeError(f"Replay {result['status']}. Details: {path}")
             return result
     else:
+        calibration = bundle.load_calibration(args.calibration, config)
+        if calibration.get("method") == "with_camera_table":
+            raise ValueError("Table preflight requires --dataset and --rigidity-report")
         result = pipeline.preflight(
             config,
             pipeline.load_plan(args.plan, config),
-            bundle.load_calibration(args.calibration, config),
+            calibration,
             args.mapping,
             args.robot_id,
             args.calibration_dir,

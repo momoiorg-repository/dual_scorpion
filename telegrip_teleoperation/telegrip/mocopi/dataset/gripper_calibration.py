@@ -106,14 +106,23 @@ def fit_pivot(
     validation_span = _rotation_span(validation)
     checks = _pivot_metrics(validation, offset, anchor)
     repeatability = float(np.linalg.norm(offset - validation_offset[:3]))
-    if (
-        min(span[1], validation_span[1]) < np.deg2rad(4)
-        or checks["fixed_point_error_m"]["p95"] > max_validation_p95_m
-        or repeatability > max_validation_p95_m
-    ):
-        raise ValueError(
-            "Pivot failed independent validation. Check rotation diversity, rigid mount, drift and fixture."
+    second_axis = np.rad2deg(min(span[1], validation_span[1]))
+    p95 = checks["fixed_point_error_m"]["p95"]
+    failures = []
+    if second_axis < 4:
+        failures.append(
+            f"second rotation axis spread {second_axis:.2f} deg < 4 deg; add sideways and forward tilts"
         )
+    if p95 > max_validation_p95_m:
+        failures.append(
+            f"fixed contact P95 {p95 * 1000:.2f} mm > {max_validation_p95_m * 1000:.2f} mm; check sliding"
+        )
+    if repeatability > max_validation_p95_m:
+        failures.append(
+            f"contact offset changed by {repeatability * 1000:.2f} mm; check the grip, mount and World reset"
+        )
+    if failures:
+        raise ValueError("Pivot failed independent validation: " + " | ".join(failures))
     comparisons = {"uncorrected": _pivot_metrics(validation, np.zeros(3)), "pivot": checks}
     if cad_offset is not None:
         cad = np.asarray(cad_offset, dtype=float)

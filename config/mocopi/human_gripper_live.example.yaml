@@ -5,6 +5,7 @@ max_start_arm_error_deg: null
 max_start_gripper_error_percent: null
 max_tracking_arm_error_deg: null
 max_tracking_gripper_error_percent: null
+max_arm_acceleration_deg_s2: null  # Measure and set for With Camera table replay.
 max_bus_skew_s: null
 max_transaction_s: null
 sides:

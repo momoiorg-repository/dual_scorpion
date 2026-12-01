@@ -14,7 +14,7 @@ from ..full_mujoco import FullMujocoSimulation
 from ..obstacles import load_obstacles
 from ..posture import ArmPostureRetarget
 from . import gripper_bundle as bundle
-from .contact_ik import ContactIK, contact_details, swept_contact
+from .contact_ik import CollisionDistance, ContactIK, contact_details, swept_contact
 from .gripper_calibration import BONES, SIDES, errors, interval, map_gripper
 from .replay import _align_initial_targets
 from .session import POSE_BONES, STATE_NAMES, Session, _read_rows, nearest_index, pose_vectors
@@ -54,7 +54,14 @@ def _verify_reference(session, calibration, path, config):
         side, stamp = point["side"], point["timestamp_s"]
         # Read both sides with the same clock and world transform as the demonstration.
         bones, _ = bundle.world_bones_at(session, stamp, config["tracking"]["max_pair_dt_s"], BONES.values())
-        target = bundle.absolute_targets(bones, calibration)[side][:3, 3]
+        tcp = bundle.absolute_targets(bones, calibration)[side]
+        target = tcp[:3, 3]
+        if calibration.get("method") == "with_camera_table":
+            from .table_calibration import contact_from_tcp
+
+            if check.get("point_kind") != "contact":
+                raise ValueError("Table calibration reference must declare point_kind: contact")
+            target = contact_from_tcp(tcp, calibration["sides"][side])
         known = np.asarray(point["robot_point_m"], dtype=float)
         if known.shape != (3,) or not np.isfinite(known).all():
             raise ValueError("Expected a measured robot-base xyz in metres")
@@ -183,7 +190,18 @@ def _preview_angles(sim, joints):
     return result
 
 
-def make_plan(config, samples, calibration, *, fps, mode, obstacles=None, active=SIDES, park=None):
+def make_plan(
+    config,
+    samples,
+    calibration,
+    *,
+    fps,
+    mode,
+    obstacles=None,
+    active=SIDES,
+    park=None,
+    measure_clearance=False,
+):
     base_mode = "hand-6dof-upper-arm" if mode == COLLISION_IK else mode
     robot = {
         **config["robot"],
@@ -193,6 +211,7 @@ def make_plan(config, samples, calibration, *, fps, mode, obstacles=None, active
         "max_joint_step_deg": config["robot"].get("preview_max_joint_step_deg", 20.0),
     }
     sim = FullMujocoSimulation(robot, gui=False, obstacles=obstacles)
+    clearance = CollisionDistance(sim) if measure_clearance else None
     frames, posture_maps = [], {}
     inactive = set(SIDES) - set(active)
     parked = {side: np.asarray(park, dtype=float) for side in inactive}
@@ -263,6 +282,8 @@ def make_plan(config, samples, calibration, *, fps, mode, obstacles=None, active
             hits = contact_details(sim)
             collision = {"count": len(hits), "contacts": hits}
             ik_time_s = time.perf_counter() - begin
+            if clearance is not None:
+                collision["minimum_distance_m"] = clearance.measure(hits)
             arms = {}
             for side in SIDES:
                 arm = sim.arms[side]
@@ -325,6 +346,11 @@ def make_plan(config, samples, calibration, *, fps, mode, obstacles=None, active
             "robot": calibration["robot"],
             "obstacles": sim.obstacles,
             "active_sides": list(active),
+            **(
+                {"model_provenance": calibration["model_provenance"]}
+                if "model_provenance" in calibration
+                else {}
+            ),
             "frames": frames,
         }
     finally:
@@ -333,7 +359,7 @@ def make_plan(config, samples, calibration, *, fps, mode, obstacles=None, active
         sim.close()
 
 
-def plan_metrics(plan):
+def plan_metrics(plan, phases=None):
     frames, fps = plan["frames"], plan["fps"]
     summary = {
         "samples": len(frames),
@@ -343,6 +369,26 @@ def plan_metrics(plan):
         "arms": {},
     }
     summary["collision_rate"] = summary["collision_frames"] / len(frames)
+    if "minimum_distance_m" in frames[0]["collision"]:
+        summary["minimum_collision_distance_m"] = min(f["collision"]["minimum_distance_m"] for f in frames)
+        summary["clearance_search_limit_m"] = CollisionDistance.limit_m
+    if phases:
+        summary["phases"] = {}
+        for name, (start, end) in phases.items():
+            window = [f for f in frames if start <= f["source_time_s"] <= end]
+            if not window:
+                raise ValueError(f"No output frames in phase {name}")
+            summary["phases"][name] = {
+                "frames": len(window),
+                "collision_frames": sum(f["collision"]["count"] > 0 for f in window),
+                "arms": {
+                    side: {
+                        k: errors([f["arms"][side][k] for f in window])
+                        for k in ("position_error_m", "orientation_error_deg")
+                    }
+                    for side in plan.get("active_sides", SIDES)
+                },
+            }
     for side in SIDES:
         data = [row["arms"][side] for row in frames]
         joints = np.asarray([row["joint_deg"] for row in data])
@@ -492,6 +538,7 @@ def _write_staged_dataset(session, plan, root, repo_id, calibration):
         "repo_id": repo_id,
         "calibration_id": calibration["calibration_id"],
         "robot": calibration["robot"],
+        **({"model_provenance": plan["model_provenance"]} if "model_provenance" in plan else {}),
         "capture_source": session.meta["source"],
         "raw_mocopi_sha256": bundle.digest(session.root / "mocopi.jsonl"),
         "state_semantics": "synthetic MuJoCo kinematics in CAD degrees, no physical robot feedback",
@@ -526,6 +573,7 @@ def run(
     side=None,
     park=None,
     strict_sync=None,
+    phases_path=None,
 ):
     session = Session(raw)
     calibration = bundle.load_calibration(calibration_path, config)
@@ -560,12 +608,33 @@ def run(
         synchronize(session, calibration, config, fps=fps, gap=gap, start=start, end=end, active=active)
     )
     scene = [] if obstacles is None else load_obstacles(obstacles)
+    phases = None
+    if phases_path:
+        import yaml
+
+        phases = yaml.safe_load(Path(phases_path).read_text())
+        if not phases or set(phases) - {"pre_grasp", "grasp", "lift", "place"}:
+            raise ValueError("Use source-time intervals for pre_grasp, grasp, lift or place")
+        for first, last in phases.values():
+            if (
+                not np.isfinite([first, last]).all()
+                or not samples[0]["source_time_s"] <= first <= last <= samples[-1]["source_time_s"]
+            ):
+                raise ValueError("Each phase must fall within the exported task's timestamp_s range")
     reports = {}
     for name in (*IK_MODES, COLLISION_IK) if compare else (mode,):
         plan = make_plan(
-            config, samples, calibration, fps=fps, mode=name, obstacles=scene, active=active, park=park
+            config,
+            samples,
+            calibration,
+            fps=fps,
+            mode=name,
+            obstacles=scene,
+            active=active,
+            park=park,
+            measure_clearance=compare,
         )
-        metrics = plan_metrics(plan)
+        metrics = plan_metrics(plan, phases)
         rejected = _blocking_reasons(plan, config)
         plan.update(
             {
@@ -595,6 +664,11 @@ def run(
                     "swept_collision_segments": report["swept_collision_segments"],
                     "ik_time_ms": report["ik_time_ms"],
                     "blocking_frames": report["blocking_frames"],
+                    **(
+                        {"minimum_collision_distance_m": report["minimum_collision_distance_m"]}
+                        if "minimum_collision_distance_m" in report
+                        else {}
+                    ),
                 },
             }.items():
                 for metric, value in stats.items():
@@ -609,6 +683,11 @@ def load_plan(path, config):
     plan = json.loads(Path(path).read_text(encoding="utf-8"))
     if plan.get("schema") != PLAN_SCHEMA or plan.get("robot") != bundle.model_identity(config):
         raise ValueError("Unsupported plan or mismatched robot model")
+    if "model_provenance" in plan:
+        from .with_camera_cad import require_model
+
+        if plan["model_provenance"] != require_model(config):
+            raise ValueError("With Camera plan provenance does not match the model")
     frames = plan["frames"]
     if len(frames) < 2 or not isinstance(plan["fps"], int) or not 0 < plan["fps"] <= 120:
         raise ValueError("Plan has an invalid frame count or FPS")
@@ -676,7 +755,7 @@ def replay(config, plan, *, gui=False):
     }
 
 
-def verify_dataset(root):
+def verify_dataset(root, *, config=None):
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
     root = Path(root)
@@ -687,6 +766,12 @@ def verify_dataset(root):
         or not manifest.get("calibration_id")
     ):
         raise ValueError("Invalid HumanGripper manifest")
+    if "model_provenance" in manifest:
+        from .with_camera_cad import MJCF, require_model
+
+        config = config if config is not None else {"robot": {"mujoco_full_model": str(MJCF)}}
+        if manifest["model_provenance"] != require_model(config):
+            raise ValueError("Dataset With Camera model provenance does not match")
     dataset = LeRobotDataset(manifest["repo_id"], root=root, video_backend="pyav")
     if any(
         dataset.features[key]["names"] != JOINTS or tuple(dataset.features[key]["shape"]) != (16,)
@@ -747,6 +832,7 @@ def preflight(
 
     if (
         plan["calibration_id"] != calibration["calibration_id"]
+        or plan.get("model_provenance") != calibration.get("model_provenance")
         or plan.get("evidence") != "real"
         or calibration.get("evidence") != "real"
         or _blocking_reasons(plan, config)

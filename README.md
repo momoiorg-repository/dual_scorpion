@@ -382,9 +382,9 @@ Apache License 2.0 (see `LICENSE`). Use the assets freely within the terms, and 
 
 ワークスペースのインストール後、仮想環境を有効にすると `mocopi-dataset --help` と `mocopi-track --help` を直接実行できます。左右の単体モーターには `lerobot-setup-motors` と `lerobot-calibrate` を使います。
 
-### 片腕 Cube Quick Start
+### With Camera 版の片腕 Cube Quick Start
 
-[引数付きの全コマンドと設定例](docs/human_gripper_quickstart.md)を順に実行します。
+[治具不要の19ステップと引数付きコマンド](docs/human_gripper_quickstart.md)を順に実行します。机の縁とテープを使い、`human-gripper-table-cad` で固定指の接触点を確認し、`human-gripper-table-wizard` で独立検証付きの校正を行います。With Camera 版の固定 TCP と接触点を別々に扱います。
 
 1. 仮想環境を有効にし、`mocopi-track --help` と `mocopi-dataset --help` を確認する。
 2. スマホの Mocopi 標準校正と `human-gripper-calibrate` で片腕を校正する。
@@ -405,3 +405,4 @@ Apache License 2.0 (see `LICENSE`). Use the assets freely within the terms, and 
 - [実機再生のオフライン事前検証と Cube 評価](docs/real_robot_evaluation.md)
 - [実収録の再解析と統合の検証結果](docs/human_gripper_integration_report.md)
 - [衝突回避・30 Hz 同期・片腕 Cube の検証結果](docs/human_gripper_followup_report.md)
+- [With Camera と治具不要校正の検証結果](docs/human_gripper_table_report.md)

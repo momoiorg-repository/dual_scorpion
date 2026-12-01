@@ -11,10 +11,13 @@ mocopi-dataset human-gripper-preflight \
   --dataset "$RUN/dataset" --plan "$PLAN" --calibration "$CALIBRATION" \
   --mapping "$ARM_MAPPING" --robot-id "$ROBOT_ID" --gripper-limits "$MEASURED_GRIPPER_LIMITS" \
   --max-arm-speed-deg-s "$ARM_SPEED" --max-gripper-speed-percent-s "$GRIPPER_SPEED" \
-  --speed-factor "$PLAYBACK_FACTOR" --cube-report "$RUN/cube/summary.json" --output "$RUN/preflight.json"
+  --speed-factor "$PLAYBACK_FACTOR" --cube-report "$RUN/cube/summary.json" \
+  --rigidity-report "$RUN/rigidity.json" --output "$RUN/preflight.json"
 ```
 
 校正が既定の場所にない場合は、両コマンドに同じ `--calibration-dir` を追加します。事前検証はシリアルポートを開かず、Dataset の全16値と plan の照合、実測限界、再生速度での上限、0.5°以下で補間したモデル接触を確認します。Cube 試行で `place_success` が失敗した場合は事前検証も失敗になります。片腕の実機送信には同じ plan の合格した Cube 試行が必要です。
+
+机上方式の With Camera 校正では `--rigidity-report` が必須です。同じ Calibration ID の実測レポートで、動作腕にそれぞれ2条件、各条件に独立した Base 接触点3点以上が必要です。`max_arm_acceleration_deg_s2` に現場で測った上限を入れます。事前検証は始終点の静止を含む指令加速度も評価します。`--speed-factor` を下げると速度はその倍率、加速度はその二乗になります。操作をゆっくり実行する場合も学習用 Dataset の画像・開閉・Pose の時刻は保持されます。従来の校正 JSON ではこの新規レポートを省略できます。
 
 ## 操作者が許可した実機再生
 
@@ -26,6 +29,7 @@ mocopi-dataset human-gripper-replay-real \
   --mapping "$ARM_MAPPING" --robot-id "$ROBOT_ID" --gripper-limits "$MEASURED_GRIPPER_LIMITS" \
   --max-arm-speed-deg-s "$ARM_SPEED" --max-gripper-speed-percent-s "$GRIPPER_SPEED" \
   --cube-report "$RUN/cube/summary.json" --reviewed-preflight "$RUN/preflight.json" \
+  --rigidity-report "$RUN/rigidity.json" \
   --left-port "$LEFT_PORT" --right-port "$RIGHT_PORT" --control-hz "$CONTROL_HZ" \
   --speed-factor "$PLAYBACK_FACTOR" --execute --confirm-robot "$ROBOT_ID" --output "$RUN/live.json"
 ```

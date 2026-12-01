@@ -71,6 +71,53 @@ def swept_contact(sim, first, last, *, spacing_deg=0.5):
     return None
 
 
+class CollisionDistance:
+    """Minimum signed distance in a bounded search over MuJoCo collision pairs."""
+
+    limit_m = 0.025
+
+    def __init__(self, sim):
+        self.sim = sim
+        model = sim.model
+        active = np.flatnonzero((model.geom_contype != 0) | (model.geom_conaffinity != 0))
+        first, second = np.triu_indices(len(active), k=1)
+        a, b = active[first], active[second]
+        ba, bb = model.geom_bodyid[a], model.geom_bodyid[b]
+        masks = (model.geom_contype[a] & model.geom_conaffinity[b]) | (
+            model.geom_contype[b] & model.geom_conaffinity[a]
+        )
+        pairs = (np.minimum(ba, bb).astype(np.int64) << 16) + np.maximum(ba, bb)
+        valid = (masks != 0) & (model.body_weldid[ba] != model.body_weldid[bb])
+        valid &= ~np.isin(pairs, model.exclude_signature)
+        self.a, self.b = a[valid], b[valid]
+        plane = sim.mujoco.mjtGeom.mjGEOM_PLANE
+        self.plane = (model.geom_type[self.a] == plane) | (model.geom_type[self.b] == plane)
+        self.radius = model.geom_rbound[self.a] + model.geom_rbound[self.b]
+
+    def measure(self, hits):
+        if hits:
+            return min(hit["distance_m"] for hit in hits)
+        sim = self.sim
+        pos = sim.data.geom_xpos
+        lower = np.linalg.norm(pos[self.a] - pos[self.b], axis=1) - self.radius
+        # A plane has no enclosing sphere; use the normal direction instead.
+        a, b = self.a[self.plane], self.b[self.plane]
+        flip = sim.model.geom_type[a] != sim.mujoco.mjtGeom.mjGEOM_PLANE
+        plane, other = np.where(flip, b, a), np.where(flip, a, b)
+        normal = sim.data.geom_xmat[plane].reshape(-1, 3, 3)[:, :, 2]
+        lower[self.plane] = np.sum((pos[other] - pos[plane]) * normal, axis=1) - sim.model.geom_rbound[other]
+        best = self.limit_m
+        for index in np.flatnonzero(lower < self.limit_m):
+            if lower[index] < best:
+                best = min(
+                    best,
+                    sim.mujoco.mj_geomDistance(
+                        sim.model, sim.data, int(self.a[index]), int(self.b[index]), best, None
+                    ),
+                )
+        return float(best)
+
+
 class ContactIK:
     """Seed from existing IK, then resolve both arm chains against local contact Jacobians."""
 

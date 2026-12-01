@@ -30,3 +30,9 @@ mocopi-dataset human-gripper-audit-contacts \
 ```
 
 `contacts.csv` はフレーム、時刻、Link / Geom、ロボット Base の接触 XYZ、法線、符号付き距離・貫通量を含みます。`contact-frames.png` に各方式の最大貫通フレーム、`contact-timeline.png` に接触した全フレームを表示します。`summary.json` にコンパイル済み MJCF と URDF の16関節の整合性、対象の衝突メッシュ比較、補正後の TCP 誤差と関節速度・加速度・ジャークを保存します。モデル内の接触と実機の衝突可能性は別に判定します。
+
+### With Camera の同一校正と操作区間
+
+机上方式の校正から `human-gripper-compare-ik` を実行すると、5方式が同じ With Camera・固定 TCP・Raw タイムスタンプを使用します。`--phases "$PHASES"` には `pre_grasp`、`grasp`、`lift`、`place` をキーとし、それぞれ値を Raw の `[開始 timestamp_s, 終了 timestamp_s]` とした JSON または YAML を渡します。実際の映像・開閉値から区間を選びます。`summary.json` の `phases` に各区間の TCP 位置・姿勢の RMSE/P95/最大誤差と接触フレーム数を保存します。
+
+比較の `minimum_collision_distance_m` は MuJoCo の衝突対象ペアについて25 mmまでの符号付き距離です。25 mm は探索範囲内にそれより短い距離が見つからなかったことを示します。接触の有無と補間検査は別に記録します。カメラ本体の box/cylinder、固定側の Convex Mount は Collision Geom に含まれます。現物の追加ケーブルやカバーは作業環境に反映してください。

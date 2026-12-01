@@ -184,3 +184,74 @@ def test_native_collision_checks_include_nonlinear_gripper_knots(monkeypatch):
     assert replay._native_sweep(None, document, profile, a, b) is None
     assert len(calls) == 2
     assert calls[0][1]["left"] == pytest.approx([5] * 7 + [-30])
+
+
+def test_table_preflight_requires_physical_holdout_and_rescales_acceleration(tmp_path, monkeypatch):
+    physical = tmp_path / "rigidity.json"
+    mapping, limits = tmp_path / "mapping.yml", tmp_path / "limits.yml"
+    mapping.write_text("{}")
+    limits.write_text("{}")
+    calibration = {"method": "with_camera_table", "calibration_id": "test"}
+    plan = {"fps": 30, "active_sides": ["left"], "obstacles": []}
+    replay.bundle.write_new_json(
+        physical,
+        {
+            "calibration_id": "test",
+            "evidence": "real",
+            "passes": True,
+            "conditions": {
+                name: {"side": "left", "passes": True, "independent_robot_point_error_m": {"samples": 3}}
+                for name in ("stable", "remount")
+            },
+        },
+    )
+    rows = [{s: [angle] * 7 + [0.0] for s in replay.SIDES} for angle in (0.0, 0.2, 0.4)]
+    monkeypatch.setattr(replay, "dataset_trajectory", lambda *args: (np.arange(3) / 30, rows, {}))
+    monkeypatch.setattr(
+        replay,
+        "safety_profile",
+        lambda path: {
+            "max_arm_acceleration_deg_s2": 60,
+            "physical_measurement_basis": "test threshold",
+        },
+    )
+    monkeypatch.setattr(
+        replay.pipeline,
+        "preflight",
+        lambda *args, **kwargs: {
+            "native_commands": rows,
+            "issues": [],
+            "status": "offline_checks_passed",
+        },
+    )
+    monkeypatch.setattr(replay, "load_mapping", lambda path: {"document": {}})
+    monkeypatch.setattr(
+        replay, "FullMujocoSimulation", lambda *args, **kwargs: SimpleNamespace(close=lambda: None)
+    )
+    monkeypatch.setattr(replay, "_native_sweep", lambda *args: None)
+    config = {"robot": {}}
+
+    def check(**kwargs):
+        return replay.prepare(
+            config,
+            plan,
+            calibration,
+            "dataset",
+            mapping,
+            "robot",
+            None,
+            limits,
+            speed_deg_s=10.0,
+            gripper_speed_s=10.0,
+            **kwargs,
+        )
+
+    with pytest.raises(ValueError, match="rigidity-report"):
+        check()
+    fast = check(rigidity_report=physical)
+    assert fast["status"] == "failed" and fast["max_native_arm_acceleration_deg_s2"]["left"] == pytest.approx(
+        180
+    )
+    slow = check(rigidity_report=physical, speed_factor=0.5)
+    assert slow["status"] == "offline_checks_passed"
+    assert slow["max_native_arm_acceleration_deg_s2"]["left"] == pytest.approx(45)

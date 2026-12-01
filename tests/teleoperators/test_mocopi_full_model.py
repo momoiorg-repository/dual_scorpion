@@ -20,10 +20,14 @@ def test_full_model_maps_cad_sides_and_fixes_gripper():
     simulation = FullMujocoSimulation(load_config(CONFIG)["robot"], gui=False)
     try:
         assert simulation.model.nq == 16
+        assert simulation.model.ncam == 2
         for side, suffix in (("left", "L"), ("right", "R")):
             expected = [simulation.model.joint(f"joint{i}_{suffix}").qposadr[0] for i in range(8)]
             np.testing.assert_array_equal(simulation.qpos_indices[side], expected)
             assert simulation.data.qpos[expected[7]] == 0
+            camera = simulation.model.camera(f"{suffix.lower()}_wrist_camera")
+            wrist = simulation.model.body(f"{suffix.lower()}_link_7")
+            assert simulation.model.body_weldid[camera.bodyid[0]] == wrist.id
             position, _ = simulation.arms[side].solver.fk_solver.compute(
                 simulation.arms[side].last_valid_target
             )
@@ -231,8 +235,12 @@ def test_doctor_reports_full_model_and_lfs_state(monkeypatch, capsys, tmp_path):
     assert json.loads(capsys.readouterr().out)["mujoco_full_model"] is None
 
     # Un-pulled Git LFS meshes are reported as pointers, not as usable models.
-    model = tmp_path / "model.xml"
-    model.write_text("<mujoco/>")
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    model = model_dir / "model.xml"
+    model.write_text(
+        '<mujoco><compiler meshdir="../meshes"/><asset><mesh file="visual/base_link.obj"/></asset></mujoco>'
+    )
     cfg = load_config(CONFIG)
     cfg["robot"]["mujoco_full_model"] = str(model)
     cli.doctor(cfg)

@@ -30,7 +30,7 @@ def _sample_positions(span, count):
     return sorted({round(step * (span - 1) / (count - 1)) for step in range(count)})
 
 
-def verify_dataset(dataset_path, sample_frames=8):
+def verify_dataset(dataset_path, sample_frames=8, *, config=None):
     """Load a finalized dataset and return a report of structural and semantic checks."""
     if not isinstance(sample_frames, int) or isinstance(sample_frames, bool) or not 1 <= sample_frames <= 200:
         raise ValueError("sample_frames must be an integer between 1 and 200")
@@ -38,7 +38,7 @@ def verify_dataset(dataset_path, sample_frames=8):
     if (root / "meta" / "human_gripper_dataset.json").is_file():
         from .gripper_pipeline import verify_dataset as verify_human_gripper
 
-        result = verify_human_gripper(root)
+        result = verify_human_gripper(root, config=config)
         return {"ok": True, "kind": "human_gripper", "errors": [], **result}
     human_meta, joint_meta = (
         root / "meta" / "mocopi_dataset.json",

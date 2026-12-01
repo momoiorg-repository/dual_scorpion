@@ -1,5 +1,40 @@
 # HumanGripper の固定 TCP を校正する
 
+## 机とテープで行う With Camera 校正
+
+机の直線の縁とテープを使います。専用治具の設計・製造は不要です。まず完成した HumanGripper の固定指に、With Camera CAD 図の赤い外角があることを確認します。取手、パッド、印刷Rや組み付け公差で同じ角を特定できない場合は、この方式の校正不能と判断します。
+
+```bash
+mocopi-dataset human-gripper-table-cad --side left --closed-cad-deg "$CLOSED_CAD_DEG" --output "$RUN/cad"
+mocopi-dataset human-gripper-table-wizard --side left --closed-cad-deg "$CLOSED_CAD_DEG" \
+  --work-dir "$RUN/calibration" --record-pivot --duration 25
+```
+
+`CLOSED_CAD_DEG` は実機グリッパーの安全な完全閉角を CAD 座標に換算した値です。左右で別々に測ります。CAD ゼロ角は関節の図面上の基準で、完全閉の値は開閉の実測から取得します。`human-gripper-table-cad` は `<side>-contact.png`、`<side>-alignment.png`、JSON を保存します。
+
+1. **接触 Pivot**。赤い固定指外角を閉状態でテープ印に軽く当て、指の付け根と取手を縁の外に出します。角を滑らせず、左右、前後、斜めにゆっくり往復します。図の開始姿勢から12°程度を目安に動かし、姿勢の広がりを確認します。同じ角と印で別の20〜30秒を検証用に収録します。平面上だけで第二軸が不足する場合は縁に移動します。縁の丸みやテープ厚で角が転がる場合は別の直線の縁で確認し、再現できなければ止めます。
+2. **姿勢合わせ**。`*-alignment.png` の紫矢印は固定指のパッド隣の剛体平面、青矢印は先端寄りの横段の面を示します。左の紫の外向きは `-x`、右は `+x`、青の外向きは両側 `-y` です。机と直交テープ線、または直角な手持ちの直方体に合わせます。たとえば左で面基準 `+y` を机内向きに、紫の外向き `-x` を上にそろえたら `+y -x` と記入します。別の姿勢は、縁や直方体の垂直面も使い、上向きの軸と机内向きの軸を入れ替えます。静止した時刻を、方向が異なる fit 3姿勢以上と独立テイク2姿勢以上で記録します。上下の指定だけではヨーが定まらないため拒否します。面の法線は CAD から読み、手元の面が一致するかと方向合わせの精度は現物で確認します。
+3. **World 登録**。机上に原点、内向き +X、+Z が上になる +Y をテープで示し、Robot Base で三点の XYZ を測ります。固定指外角で6〜9個を目安に接触し、接触の Raw 時刻と Base XYZ を入力します。fit は3点以上で非共線、独立検証は未使用の2点以上です。Wizard の XYZ 入力単位は mm、生成されたレシピと JSON の座標は m です。
+4. **開閉角**。閉の生カウントと、開閉範囲における生カウント・物理角・Robot CAD 角を入力します。角度の対応表は左右独立で、閉のカウントは端点にします。別の2開口で誤差を検証します。握り替えや開閉で固定指位置が変化する場合は独立検証に反映します。
+5. **結果を確認**。Wizard は接触点 XYZ、RMSE、独立 P95・最大、再現性、Rank、回転軸の広がりを表示します。`diagnostics/*-pivot.png` と Rerun 対応環境の `*.rrd` に Raw Wrist、補正後接触点と固定 TCP、XYZ 誤差、姿勢を保存します。Pivot で固定するのは赤い接触点です。TCP は回転に伴って移動します。粗い擦れや姿勢ごとの接触ズレを残差から疑えますが、低残差だけでは滑りがないことを証明できません。
+
+数式では `d_contact` を既存 Pivot で求め、`p_world_contact = p_world_wrist + R_world_wrist @ d_contact` を測定点と Kabsch で登録します。登録した Base と実測した机軸から独立に姿勢を合わせ、`d_tcp = d_contact - R_wrist_tcp @ p_tcp_contact` とします。接触点は TCP と同じ座標に登録しません。フレーム順に一度だけ Wrist-to-TCP を適用します。
+
+机上方式の初期閾値は接触と登録が5 mm、独立姿勢が3°です。従来の15 mmは小さい Cube で許容できるか開口とパッド寸法から事前に判断してください。約88 mmの接触レバーに3°の姿勢差があると位置に約4.6 mm影響します。必要なら収録前に全体の精度予算を厳しく設定します。上限を後から緩めて同じ試行を合格させないでください。
+
+### 机上方式の独立検証
+
+一方の腕につき最低2つの新規 Raw セッションを用意します。保持した握りを一条件にし、握り替え、手首屈伸、開閉、再装着、時間経過を比較条件として分けます。各条件で未使用の Base 接触点3点以上と独立した方向合わせを記録します。検証 JSON の各 `conditions[].poses[]` は `timestamp_s`、`robot_point_m`、`alignment_axes_along_table_xz` を持ちます。外部計測の `world_tcp_pose` を使用することもできます。条件自体のフィールドと計測根拠の書式は後段の「推定手首と固定 TCP が剛体として扱えるかを確認する」を参照してください。
+
+```bash
+mocopi-dataset human-gripper-evaluate-rigidity --calibration "$CALIBRATION" \
+  --measurements "$RIGIDITY_MEASUREMENTS" --output "$RUN/rigidity.json"
+```
+
+遮蔽、持ち替えや手首姿勢で誤差が増えれば校正の適用範囲を限定します。物理センサーをグリッパーに移動した場合も Skeleton の推定の変化を独立に検証してください。新しい Calibration JSON を生成するのは合格時だけです。実機事前検証では独立測定の合格レポートが必要です。
+
+## 従来の専用治具を使う任意手順
+
 ## フレームと治具
 
 Sony の SDK が公開するこの経路のフレームはボーン階層を含む SkeletonData です。受信器は UDP のボーンローカル変換を親から積み上げ、座標を右手系の前方 X・左方 Y・上方 Z に変換します。使用する手のボーンは左14、右18です。手首に付けたセンサーの物理的な6DoFや加速度の生値は、この経路の出力に含まれていません。[Sony SkeletonData](https://xyn.sony.net/hubfs/developer/mocopi/technical/doxgen/English/struct_mocopi_1_1_mobile_1_1_sdk_1_1_skeleton_data.html)

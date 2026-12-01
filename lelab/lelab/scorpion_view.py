@@ -1,10 +1,12 @@
 """Translate measured motor coordinates for the bundled Scorpion URDF."""
 
+import hashlib
+import json
 import math
 from pathlib import Path
 
 WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
-SCORPION_MODEL_DIR = WORKSPACE_ROOT / "dual_scorpion_Full_urdf" / "default"
+SCORPION_MODEL_DIR = WORKSPACE_ROOT / "dual_scorpion_Full_urdf" / "with_camera"
 SCORPION_MAPPING_DIR = WORKSPACE_ROOT / "config" / "mocopi" / "hardware"
 
 
@@ -100,7 +102,18 @@ def recorded_joint_frames(repo_id: str, episode_index: int, robot_name: str | No
         raise ValueError("The episode has no named observation.state joints.")
 
     mapping = {}
-    gripper_in_cad_degrees = (dataset_dir / "meta" / "human_gripper_dataset.json").is_file()
+    manifest = dataset_dir / "meta" / "human_gripper_dataset.json"
+    gripper_in_cad_degrees = manifest.is_file()
+    if gripper_in_cad_degrees:
+        model = json.loads(manifest.read_text()).get("model_provenance")
+        if model is not None:
+            for name, relative in (("urdf", "urdf/scorpion.urdf"), ("mjcf", "mujoco/scorpion.xml")):
+                path = SCORPION_MODEL_DIR / relative
+                if (
+                    not path.is_file()
+                    or hashlib.sha256(path.read_bytes()).hexdigest() != model[name]["sha256"]
+                ):
+                    raise ValueError("The With Camera model in the viewer does not match this recording.")
     if robot_type == "dual_scorpion_kinematic":
         # Converted joint datasets store Full CAD angles directly in degrees.
         mapping = {"sides": {side: {"sign": [1] * 7, "offset_deg": [0] * 7} for side in ("left", "right")}}
