@@ -28,6 +28,47 @@ def test_settings_validation_and_missing_session(tmp_path, monkeypatch):
     assert client.post("/mocopi-recording/start", json={**request, "fake": True}).status_code == 400
 
 
+def test_cube_setup_checks_the_named_table_before_capture(tmp_path, monkeypatch):
+    from lelab import mocopi_recording as lab
+
+    monkeypatch.setattr(lab, "WORKSPACE", tmp_path)
+    (tmp_path / "workcell.yaml").write_text(
+        "schema: dual_scorpion.mocopi.obstacles.v1\n"
+        "obstacles: [{name: bench, center_m: [0, 0, 0.08], half_size_m: [0.3, 0.2, 0.02]}]\n"
+    )
+    scene = tmp_path / "cube.yaml"
+    profile = {
+        "table_name": "bench",
+        "cube_size_m": 0.04,
+        "cube_mass_kg": 0.05,
+        "surface_friction": 0.6,
+        "lift_height_m": 0.03,
+        "settle_s": 0.3,
+        "placement_tolerance_m": 0.01,
+        "cube_start_xy_m": [0.1, 0.0],
+        "cube_goal_xy_m": [0.2, 0.05],
+    }
+    app = FastAPI()
+    app.include_router(lab.router)
+    client = TestClient(app)
+    url = "/mocopi-recording/cube-setup/check"
+    request = {"side": "right", "obstacles": "workcell.yaml", "scene": "cube.yaml"}
+    scene.write_text(json.dumps({**profile, "table_name": "wrong-bench"}))
+    rejected = client.post(url, json=request)
+    assert rejected.status_code == 400
+    assert "wrong-bench" in rejected.json()["detail"]
+
+    scene.write_text(json.dumps(profile))
+    accepted = client.post(url, json=request)
+    assert accepted.status_code == 200
+    assert accepted.json() == {
+        "table_name": "bench",
+        "table_top_m": 0.1,
+        "cube_start_xy_m": profile["cube_start_xy_m"],
+        "cube_goal_xy_m": profile["cube_goal_xy_m"],
+    }
+
+
 def test_camera_test_and_robot_operations_share_device_ownership(tmp_path, monkeypatch):
     import time
     from threading import Event

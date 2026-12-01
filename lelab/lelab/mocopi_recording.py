@@ -62,6 +62,7 @@ class StartRequest(BaseModel):
     side: Literal["left", "right"] | None = None
     park: list[float] | None = None
     obstacles: str | None = None
+    cube_scene: str | None = None
     ik_mode: str = "collision-aware"
     conversion: Literal["batch", "episode"] = "batch"
     reference_points: list[dict] = Field(default_factory=list, max_length=30)
@@ -84,6 +85,13 @@ class CameraTestRequest(BaseModel):
     seconds: int = Field(8, ge=5, le=30)
     dataset_fps: int = Field(30, ge=1, le=60)
     fake: bool = False
+
+
+class CubeSetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    side: Literal["left", "right"]
+    obstacles: str
+    scene: str
 
 
 class CalibrationJob(BaseModel):
@@ -365,6 +373,8 @@ def start(request: StartRequest):
                 model["calibration"] = _path(model["calibration"])
             if model["obstacles"]:
                 model["obstacles"] = _path(model["obstacles"])
+            if model["cube_scene"]:
+                model["cube_scene"] = _path(model["cube_scene"])
             settings = RecordingSettings(
                 **model, accessories=str(accessory_path) if accessory_path.exists() else None
             )
@@ -385,6 +395,18 @@ def start(request: StartRequest):
             manager.start()
         return {"id": id, **manager.status()}
     except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/cube-setup/check")
+def check_cube_setup(request: CubeSetupRequest):
+    from telegrip.mocopi.dataset.cube_trial import load_scene
+    from telegrip.mocopi.obstacles import load_obstacles
+
+    try:
+        scene = load_scene((request.side,), load_obstacles(_path(request.obstacles)), _path(request.scene))
+        return {key: scene[key] for key in ("table_name", "table_top_m", "cube_start_xy_m", "cube_goal_xy_m")}
+    except (ValueError, OSError, TypeError) as exc:
         raise _api_error(exc) from exc
 
 
@@ -855,8 +877,16 @@ def evaluate(id: str, body: EpisodeJob):
         plan = gripper_pipeline.load_plan(row["plan"], manager.config)
         if body.command == "replay":
             return gripper_pipeline.replay(manager.config, plan)
-        report = cube_trial.simulate(manager.config, plan, _path(body.scene), root / "cube")
-        return {**report, "report_path": str(root / "cube/summary.json"), "files": ["cube/summary.json"]}
+        if manager.cube_scene is not None and body.scene:
+            raise ValueError("This session uses its saved Cube scene")
+        scene = manager.cube_scene if manager.cube_scene is not None else _path(body.scene)
+        report = cube_trial.simulate(manager.config, plan, scene, root / "cube")
+        return {
+            **report,
+            "attempt": body.attempt,
+            "report_path": str(root / "cube/summary.json"),
+            "files": ["cube/summary.json", "cube/trace.jsonl"],
+        }
 
     try:
         with follower_lock, _lock:

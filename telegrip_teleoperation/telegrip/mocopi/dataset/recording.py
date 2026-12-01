@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..obstacles import load_obstacles
 from . import episode_batch, gripper_bundle as bundle, gripper_pipeline as pipeline, simulation_recording
 from .capture import set_usable_end
 from .convert import convert_sessions
@@ -44,6 +45,11 @@ class RecordingSettings:
     raw_only: bool = False
     fake: bool = False
     resume_dataset: bool = False
+    cube_scene: str | None = None
+
+    @property
+    def task_start_buffer_s(self):
+        return min(0.1, self.episode_time_s / 4) if self.reference_points else 0
 
     def __post_init__(self):
         if self.mode not in ("mocopi", "human-gripper", "mujoco") or self.conversion not in (
@@ -72,18 +78,28 @@ class RecordingSettings:
             raise ValueError("Invalid episode/countdown/reset/reference durations")
         if not math.isfinite(self.trim_end_s) or not 0 <= self.trim_end_s < self.episode_time_s:
             raise ValueError("End trim must be nonnegative and shorter than episode time")
+        if self.reference_points and self.reference_time_s == 0:
+            raise ValueError("Reference marks need a positive time limit")
         if self.trim_end_s and (self.raw_only or self.mode == "mujoco"):
             raise ValueError("End trim is available for Mocopi and HumanGripper task recordings")
         if self.raw_only and self.mode != "mocopi":
             raise ValueError("Calibration takes use Mocopi with the same World and tracking settings")
         if self.mode == "mocopi" and self.resume_dataset:
             raise ValueError("Mocopi pose sessions can resume capture and export to a new dataset")
+        if self.cube_scene and (self.mode != "human-gripper" or not self.side or not self.obstacles):
+            raise ValueError(
+                "Cube setup requires a single active HumanGripper arm and a static workcell YAML"
+            )
         if self.mode == "human-gripper":
             if not self.calibration or (not self.accessories and not self.fake):
                 raise ValueError("Select the HumanGripper calibration and device settings")
             if self.side not in (None, "left", "right"):
                 raise ValueError("Select left, right or dual arm")
-            if self.side and (np.shape(self.park) != (8,) or not np.isfinite(self.park).all()):
+            if self.side and (
+                np.shape(self.park) != (8,)
+                or not np.isfinite(self.park).all()
+                or np.max(np.abs(self.park)) > 180
+            ):
                 raise ValueError("A single-arm episode requires eight idle-arm CAD angles")
             if not self.fake or self.reference_points:
                 marks = np.asarray([p["robot_point_m"] for p in self.reference_points], dtype=float)
@@ -125,6 +141,7 @@ class EpisodeRecorder:
         self.phase_limit = None
         self.capture_origin = None
         self.task_start = None
+        self.reference_deadline = None
         self.mark_rows = []
         self.preview_state = {}
         self.calibration = None
@@ -147,7 +164,8 @@ class EpisodeRecorder:
         if self.index.exists():
             self.doc = json.loads(self.index.read_text())
             if (
-                {"raw_only": False, "trim_end_s": 0, **self.doc["settings"]} != asdict(settings)
+                {"raw_only": False, "trim_end_s": 0, "cube_scene": None, **self.doc["settings"]}
+                != asdict(settings)
                 or self.doc["dataset_root"] != str(self.dataset_root)
                 or self.doc.get("calibration_id") != self.calibration_id
                 or self.doc.get("model") != config.get("recording_model_provenance")
@@ -160,6 +178,17 @@ class EpisodeRecorder:
                 self.doc["phase"] = "stopped"
                 self._save()
         else:
+            workcell = None
+            if settings.mode == "human-gripper":
+                from .cube_trial import load_scene
+
+                obstacles = load_obstacles(settings.obstacles) if settings.obstacles else []
+                scene = (
+                    load_scene((settings.side,), obstacles, settings.cube_scene)
+                    if settings.cube_scene
+                    else None
+                )
+                workcell = {"obstacles": obstacles, "cube_scene": scene}
             self.directory.mkdir(parents=True, exist_ok=True)
             self.doc = {
                 "settings": asdict(settings),
@@ -170,8 +199,12 @@ class EpisodeRecorder:
                 "model": config.get("recording_model_provenance"),
                 "error": None,
                 "dataset": None,
+                "workcell": workcell,
             }
             self._save()
+        workcell = self.doc.get("workcell")
+        self.obstacles = settings.obstacles if workcell is None else workcell["obstacles"]
+        self.cube_scene = None if workcell is None else workcell["cube_scene"]
 
     def _save(self):
         temporary = self.index.with_suffix(".tmp")
@@ -223,6 +256,11 @@ class EpisodeRecorder:
                 "remaining_s": None if limit is None else max(0, limit - elapsed),
                 "reference_index": len(self.mark_rows),
                 "reference_required": len(self.settings.reference_points),
+                "cube_setup": (
+                    {key: self.cube_scene[key] for key in ("table_name", "table_top_m")}
+                    if self.cube_scene
+                    else None
+                ),
                 "settings": self.doc["settings"],
                 "error": self.doc["error"],
                 "dataset": self.doc["dataset"],
@@ -262,14 +300,36 @@ class EpisodeRecorder:
             if action not in allowed.get(phase, ()):
                 raise ValueError(f"{action} is unavailable while {phase}")
             if action == "mark":
-                if self.capture_origin is None or self.task_start is not None:
+                if self.reference_deadline is None or self.task_start is not None:
                     raise ValueError("No reference mark is pending")
+                now = time.monotonic()
+                if now >= self.reference_deadline:
+                    raise ValueError("Reference check timed out. Repeat the marks on the next take.")
                 index = len(self.mark_rows)
-                stamp = time.monotonic() - self.capture_origin
-                self.mark_rows.append({**self.settings.reference_points[index], "timestamp_s": stamp})
+                point = self.settings.reference_points[index]
+                stamp = now
+                if self.calibration:
+                    if self.sources is None:
+                        raise ValueError("Wait for a fresh Mocopi pose before marking the reference")
+                    earliest = self.reference_deadline - self.settings.reference_time_s
+                    stamp, bones = self.sources.reference_sample(now, earliest)
+                    position = pipeline.reference_position(bones, self.calibration, point["side"])
+                    error_m = np.linalg.norm(position - point["robot_point_m"])
+                    limit_m = self.calibration["registration"]["threshold_m"]
+                    if error_m > limit_m:
+                        raise ValueError(
+                            f"{point['side']} mark {index + 1}: {error_m * 1000:.1f} mm from the Base point "
+                            f"(limit {limit_m * 1000:.1f} mm). Hold the correct point and mark again."
+                        )
+                timestamp = stamp - self.capture_origin
+                if self.mark_rows and timestamp <= self.mark_rows[-1]["timestamp_s"]:
+                    raise ValueError("Wait for a new Mocopi pose before marking the next reference")
+                self.mark_rows.append({**point, "timestamp_s": timestamp})
                 if len(self.mark_rows) == len(self.settings.reference_points):
-                    self.task_start = stamp + min(0.1, self.settings.episode_time_s / 4)
+                    self.task_start = now - self.capture_origin + self.settings.task_start_buffer_s
             else:
+                if action == "next" and phase == "recording" and self.task_start is None:
+                    raise ValueError("Confirm the World reference marks before ending the task")
                 if self.command == "stop":
                     raise ValueError("Stop is already pending")
                 self.command = action
@@ -319,6 +379,8 @@ class EpisodeRecorder:
             self.capture_origin = origin
             if not self.settings.reference_points:
                 self.task_start = start - origin
+            else:
+                self.reference_deadline = start + self.settings.reference_time_s
             self._phase(
                 "recording",
                 self.settings.reference_time_s if self.task_start is None else self.settings.episode_time_s,
@@ -326,18 +388,21 @@ class EpisodeRecorder:
 
     def _capture(self, source, raw):
         self.capture_stop.clear()
-        self.capture_origin = self.task_start = None
+        self.capture_origin = self.task_start = self.reference_deadline = None
         self.mark_rows = []
         stopped = threading.Event()
 
         def limit():
             while not stopped.wait(0.02):
-                if self.command == "stop" or (
-                    self.task_start is not None
-                    and self.capture_origin + self.task_start + self.settings.episode_time_s
-                    <= time.monotonic()
-                ):
-                    self.capture_stop.set()
+                with self.lock:
+                    deadline = (
+                        self.reference_deadline
+                        if self.task_start is None
+                        else (self.capture_origin + self.task_start + self.settings.episode_time_s)
+                    )
+                    if self.command == "stop" or (deadline is not None and time.monotonic() >= deadline):
+                        self.capture_stop.set()
+                        return
 
         timer = threading.Thread(target=limit, daemon=True)
         timer.start()
@@ -364,6 +429,8 @@ class EpisodeRecorder:
             row.update(frame_count=len(session.camera), duration_s=float(np.ptp(session.motion_times)))
             return
         if len(self.mark_rows) != len(settings.reference_points) or self.task_start is None:
+            if self.reference_deadline is not None and time.monotonic() >= self.reference_deadline:
+                raise ValueError("Reference check timed out. Repeat the marks on the next take.")
             raise ValueError("Episode ended before all World reference marks were recorded")
         if settings.trim_end_s:
             archived_end_s = float(session.camera_times[-1])
@@ -420,7 +487,7 @@ class EpisodeRecorder:
             reference=row["reference"],
             start=row["start_s"],
             end=row["end_s"],
-            obstacles=s.obstacles,
+            obstacles=self.obstacles,
             mode=mode,
             side=s.side,
             park=s.park,
@@ -521,7 +588,10 @@ class EpisodeRecorder:
         try:
             if not export_only:
                 with self.source_factory(
-                    self.config, self.settings, self.calibration, self._set_preview
+                    {**self.config, "recording_obstacles": self.obstacles},
+                    self.settings,
+                    self.calibration,
+                    self._set_preview,
                 ) as source:
                     self.sources = source
                     self._wait("countdown", self.settings.countdown_s, source)

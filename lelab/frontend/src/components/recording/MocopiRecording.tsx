@@ -16,7 +16,7 @@ type Mode = "mocopi" | "human-gripper" | "mujoco";
 type Config = {
   mode: Mode; repo_id: string; task: string; reference_id: string; num_episodes: number;
   episode_time_s: number; trim_end_s: number; reset_time_s: number; countdown_s: number; fps: number;
-  calibration: string; side: string; park: string; obstacles: string; ik_mode: string;
+  calibration: string; side: string; park: string; obstacles: string; cube_scene: string; ik_mode: string;
   conversion: string; reference_points: string; reference_time_s: number; preview: boolean; fake: boolean; resume_dataset: boolean;
   host: string; port: number; source_ip: string; tracking_mode: string; camera: Camera;
   grippers: Record<string, Gripper>; wrist_cameras: Record<string, Camera>;
@@ -31,6 +31,7 @@ type Preview = {
   tcp?: Record<string, { position_error_m: number; orientation_error_deg: number }>;
   contacts?: unknown[]; ik_mode?: string; error?: string; updated_at?: number;
 };
+type CubeSetup = { table_name: string; table_top_m: number; cube_start_xy_m: number[]; cube_goal_xy_m: number[] };
 type Status = {
   id: string; current_phase: string; recording_active: boolean; current_episode: number;
   total_episodes: number; attempted_episodes: number; saved_episodes: number;
@@ -39,6 +40,7 @@ type Status = {
   reference_required: number; episodes: Attempt[]; error: string | null; disk_free_bytes: number;
   preview: Preview; device_status: Record<string, CameraMetrics & { hz: number; age_s: number; count?: number; physical_deg?: number; joint_deg?: number; gaps?: number; invalid?: number; bones?: number[]; error?: string; epoch?: number; read_duration_s?: number }>;
   dataset: { repo_id: string; episodes: number; path: string } | null;
+  cube_setup?: Pick<CubeSetup, "table_name" | "table_top_m"> | null;
   settings: { repo_id: string; task: string; fps: number; mode: Mode; raw_only?: boolean; fake?: boolean; reference_points: { side: string; robot_point_m: number[] }[] };
 };
 type Stored = { id: string; phase: string; saved_episodes: number; settings: Status["settings"] };
@@ -49,7 +51,7 @@ const wristDefaults: Camera = { ...cameraDefaults, name: "", enabled: false };
 const fallback: Config = {
   mode: "human-gripper", repo_id: "local/hg-run", task: "Pick and place the cube", reference_id: "",
   num_episodes: 10, episode_time_s: 30, trim_end_s: 0, reset_time_s: 10, countdown_s: 3, fps: 30,
-  calibration: "", side: "left", park: "0 0 0 0 0 0 0 0", obstacles: "", ik_mode: "collision-aware",
+  calibration: "", side: "left", park: "0 0 0 0 0 0 0 0", obstacles: "", cube_scene: "", ik_mode: "collision-aware",
   conversion: "batch", reference_points: "", reference_time_s: 40, preview: true, fake: false, resume_dataset: false,
   host: "0.0.0.0", port: 12351, source_ip: "", tracking_mode: "upper_body",
   camera: cameraDefaults, grippers: {}, wrist_cameras: {},
@@ -98,6 +100,8 @@ export default function MocopiRecording() {
   const [jobId, setJobId] = useState("");
   const [job, setJob] = useState<{ status: string; result?: unknown; error?: string } | null>(null);
   const [cubeScene, setCubeScene] = useState("");
+  const [checkedCube, setCheckedCube] = useState<{ paths: string; setup: CubeSetup } | null>(null);
+  const [markError, setMarkError] = useState<{ session: string; attempt: number; message: string } | null>(null);
   const [hardwareAttempt, setHardwareAttempt] = useState<number | null>(null);
   const [rebuildRepo, setRebuildRepo] = useState("");
   const [selectedTakes, setSelectedTakes] = useState<number[]>([]);
@@ -171,6 +175,7 @@ export default function MocopiRecording() {
     finally { setBusy(false); }
   }, [api, refresh]);
   const phase = status?.current_phase;
+  const selectedMark = phase === "recording" ? status?.settings.reference_points?.[status.reference_index] : undefined;
   useEffect(() => {
     if (!id || !phase || pivotOpen) return;
     const keydown = (event: KeyboardEvent) => {
@@ -178,15 +183,16 @@ export default function MocopiRecording() {
       if (event.repeat || event.ctrlKey || event.metaKey ||
           target?.closest("input, textarea, select, button, [contenteditable], [role='textbox']")) return;
       const action = keyboardAction(phase, event.key);
+      if (action === "next" && selectedMark) return;
       if (action) { event.preventDefault(); void run("/sessions/" + id + "/" + action, {}); }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [id, phase, pivotOpen, run]);
+  }, [id, phase, pivotOpen, run, selectedMark]);
   function start() {
     try {
       if (cfg.mode === "mujoco") {
-        const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
+        const { park, calibration, source_ip, side, obstacles, cube_scene, ...rest } = cfg;
         void run("/start", { ...rest, reference_id: "virtual", reference_points: [], fake: false, trim_end_s: 0,
           camera: { ...cameraDefaults, device: "simulation", fps: cfg.fps }, grippers: {}, wrist_cameras: {} });
         return;
@@ -198,20 +204,44 @@ export default function MocopiRecording() {
         }
         return { side, robot_point_m: xyz.map(Number) };
       });
-      const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
-      void run("/start", { ...rest, calibration: calibration || null, obstacles: obstacles || null,
+      const { park, calibration, source_ip, side, obstacles, cube_scene, ...rest } = cfg;
+      void run("/start", { ...rest, calibration: calibration || null, obstacles: obstacles.trim() || null,
+        cube_scene: cfg.mode === "human-gripper" ? cube_scene.trim() || null : null,
         source_ip: source_ip || null, side: side || null, park: side ? park.trim().split(/\s+/).map(Number) : null,
         reference_points: marks });
     } catch (e) { setError((e as Error).message); }
   }
   function captureCalibrationTake(options?: { task: string; referenceId: string; seconds: number }) {
-    const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
+    const { park, calibration, source_ip, side, obstacles, cube_scene, ...rest } = cfg;
     return run("/start", { ...rest, mode: "mocopi", raw_only: true, repo_id: "local/calibration-raw",
       num_episodes: 1, trim_end_s: 0, resume_dataset: false, grippers: {}, reference_points: [],
       source_ip: source_ip || null, ...(options && {
         task: options.task, reference_id: options.referenceId, episode_time_s: options.seconds,
         countdown_s: 3, reset_time_s: 0, preview: false, fake: cfg.mode === "mocopi" && cfg.fake,
       }) });
+  }
+  const cubePaths = JSON.stringify([cfg.side, cfg.obstacles, cfg.cube_scene]);
+  async function checkCubeSetup() {
+    setBusy(true);
+    setCheckedCube(null);
+    setError("");
+    try {
+      const setup = await api<CubeSetup>(root + "/cube-setup/check", {
+        side: cfg.side, obstacles: cfg.obstacles.trim(), scene: cfg.cube_scene.trim(),
+      });
+      setCheckedCube({ paths: cubePaths, setup });
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function markContact() {
+    if (!status || !selectedMark) return;
+    setBusy(true);
+    setMarkError(null);
+    try {
+      setStatus(await api<Status>(root + "/sessions/" + id + "/mark", {}));
+    } catch (e) {
+      setMarkError({ session: id, attempt: status.attempted_episodes, message: (e as Error).message });
+    } finally { setBusy(false); }
   }
   function openPivotGuide() {
     setError("");
@@ -247,7 +277,6 @@ export default function MocopiRecording() {
     void api(root + "/sessions/" + id + "/target/set", targets).catch(e => setError(e.message));
   }
   const isRunning = Boolean(status?.recording_active);
-  const selectedMark = status?.settings.reference_points?.[status.reference_index];
   const busySetup = isRunning || busy;
   return (
     <main className="mx-auto max-w-[1500px] space-y-5 px-5 py-7 lg:px-9">
@@ -322,11 +351,23 @@ export default function MocopiRecording() {
             {cfg.side && <Field label="Idle arm · 8 CAD degrees"><input className={inputStyle} value={cfg.park} onChange={e => set("park", e.target.value)} /></Field>}
             <Field label="World reference ID"><input className={inputStyle} value={cfg.reference_id} onChange={e => set("reference_id", e.target.value)} /></Field>
             <Field label="Base reference marks · side and XYZ in metres">
-              <textarea className={inputStyle} rows={3} placeholder={"left X Y Z\nleft X Y Z\nleft X Y Z"} value={cfg.reference_points} onChange={e => set("reference_points", e.target.value)} />
+              <textarea className={inputStyle} rows={3} placeholder={Array(3).fill(`${cfg.side || "left"} X Y Z`).join("\n")}
+                value={cfg.reference_points} onChange={e => set("reference_points", e.target.value)} />
             </Field>
             <Field label="Reference time limit (s)"><input className={inputStyle} type="number" value={cfg.reference_time_s}
               onChange={e => set("reference_time_s", Number(e.target.value))} /></Field>
             <Field label="Static workcell YAML"><input className={inputStyle} value={cfg.obstacles} onChange={e => set("obstacles", e.target.value)} /></Field>
+            {cfg.side && <div className="space-y-2 rounded-lg border border-border p-3">
+              <Field label="Cube scene YAML (optional)"><input className={inputStyle} value={cfg.cube_scene}
+                onChange={e => set("cube_scene", e.target.value)} />
+                <span className="text-xs">片腕のCube操作では、実測した机、Cubeの寸法と開始・配置位置を指定します。</span>
+              </Field>
+              <Button size="sm" variant="outline" disabled={!cfg.obstacles.trim() || !cfg.cube_scene.trim()}
+                onClick={() => void checkCubeSetup()}>Check Cube setup</Button>
+              {checkedCube?.paths === cubePaths && <p role="status" className="text-sm">
+                {checkedCube.setup.table_name} · 天板 Z {checkedCube.setup.table_top_m.toFixed(3)} m · 開始 XY ({checkedCube.setup.cube_start_xy_m.join(", ")}) → 配置 XY ({checkedCube.setup.cube_goal_xy_m.join(", ")}) m
+              </p>}
+            </div>}
           </>}
           {cfg.mode === "mocopi" && <Field label="World reference ID"><input className={inputStyle} value={cfg.reference_id} onChange={e => set("reference_id", e.target.value)} /></Field>}
           {cfg.mode !== "mujoco" ? <details className="space-y-4 rounded-lg border p-3">
@@ -385,13 +426,16 @@ export default function MocopiRecording() {
               {status && <span>Disk free {(status.disk_free_bytes / 1e9).toFixed(1)} GB</span>}
               <span>Right / Left / Esc · Space pauses</span>
             </div>
-            {selectedMark && phase === "recording" && <div className="flex items-center gap-3 rounded-md border border-amber-600/50 p-3 text-sm">
-              <span>Touch mark {status.reference_index + 1}/{status.reference_required} · {selectedMark.side} · {selectedMark.robot_point_m.join(", ")} m</span>
-              <Button size="sm" onClick={() => control("mark")}>Mark contact</Button>
+            {selectedMark && status && <div className="space-y-2 rounded-md border border-amber-600/50 p-3 text-sm">
+              <p>基準点 {status.reference_index + 1}/{status.reference_required} · {selectedMark.side === "right" ? "右" : "左"} · Base XYZ ({selectedMark.robot_point_m.join(", ")}) m</p>
+              <p className="text-muted-foreground">接触点を保持して確認します。全点を通過するとタスク収録が始まります。</p>
+              <Button size="sm" disabled={busy || status.remaining_s === 0} onClick={() => void markContact()}>Mark contact</Button>
+              {markError?.session === id && markError.attempt === status.attempted_episodes && <p role="alert" className="text-destructive">{markError.message}</p>}
             </div>}
+            {phase === "recording" && Boolean(status?.reference_required) && !selectedMark && <p role="status" className="text-sm">基準点確認完了 · タスク収録中</p>}
             <div className="flex flex-wrap gap-2">
               {isRunning && <>
-                <Button variant="outline" disabled={busy || !["recording","countdown","resetting"].includes(phase!)} onClick={() => control("next")}>{phase === "resetting" ? "Skip Reset" : "Next Episode"}</Button>
+                <Button variant="outline" disabled={busy || Boolean(selectedMark) || !["recording","countdown","resetting"].includes(phase!)} onClick={() => control("next")}>{phase === "resetting" ? "Skip Reset" : "Next Episode"}</Button>
                 <Button variant="outline" disabled={busy || phase !== "recording"} onClick={() => control("rerecord")}>Re-record Episode</Button>
                 <Button variant="outline" disabled={busy || !["recording","countdown","resetting","paused"].includes(phase!)} onClick={() => control(phase === "paused" ? "resume" : "pause")}>{phase === "paused" ? "Resume" : "Pause"}</Button>
                 <Button variant="destructive" disabled={busy} onClick={() => control("stop")}>Stop Recording</Button>
@@ -410,6 +454,7 @@ export default function MocopiRecording() {
           </section>
           <section className={panel + " space-y-4"}>
             <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">MuJoCo preview</h2><span className="text-xs text-muted-foreground">{preview?.ik_mode ?? "Waiting for tracking"}</span></div>
+            {status?.cube_setup && <p className="text-sm text-muted-foreground">衝突判定にセッションの机 {status.cube_setup.table_name}（天板 Z {status.cube_setup.table_top_m.toFixed(3)} m）を使用</p>}
             <div className="h-[320px] overflow-hidden rounded-lg bg-muted/40">
               <UrdfViewer pinBundledModel robotModel="dual_scorpion" recordedFrame={{ joints: preview?.joints ?? {}, motor_positions: {} }} />
             </div>
@@ -476,7 +521,8 @@ export default function MocopiRecording() {
       </details>
       <section className={panel + " space-y-3"}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Episode review</h2>
-          <input aria-label="Cube scene YAML" placeholder="Cube scene YAML" className={inputStyle} value={cubeScene} onChange={e => setCubeScene(e.target.value)} /></div>
+          {status?.settings.mode === "human-gripper" && !status.cube_setup &&
+            <input aria-label="Cube scene YAML for this session" placeholder="Cube scene YAML" className={inputStyle} value={cubeScene} onChange={e => setCubeScene(e.target.value)} />}</div>
         {!isRunning && status?.settings.mode === "human-gripper" && <div className="flex flex-wrap gap-2">
           <input aria-label="Rebuild dataset Repo ID" placeholder="New Repo ID" className={inputStyle}
             value={rebuildRepo} onChange={e => setRebuildRepo(e.target.value)} />
@@ -507,8 +553,9 @@ export default function MocopiRecording() {
                 <Button size="sm" variant="outline" disabled={busy || isRunning || job?.status === "running"}
                   onClick={() => void run("/sessions/" + id + "/evaluation/run", { command: "compare", attempt: row.attempt }, true)}>IK 比較</Button>}
               {row.plan && (["replay", "cube"] as const).map(command => <Button key={command}
-                size="sm" variant="outline" disabled={busy || isRunning || job?.status === "running" || (command === "cube" && !cubeScene)}
-                onClick={() => void run("/sessions/" + id + "/evaluation/run", { command, attempt: row.attempt, scene: cubeScene || null }, true)}>
+                size="sm" variant="outline" disabled={busy || isRunning || job?.status === "running" || (command === "cube" && !status.cube_setup && !cubeScene.trim())}
+                onClick={() => void run("/sessions/" + id + "/evaluation/run", { command, attempt: row.attempt,
+                  scene: command === "cube" && !status.cube_setup ? cubeScene.trim() : null }, true)}>
                 {command === "replay" ? "MuJoCo Replay" : "Evaluate Cube"}
               </Button>)}
               {status.settings.mode === "human-gripper" && row.plan && row.status === "converted" &&
@@ -527,6 +574,7 @@ export default function MocopiRecording() {
               <li key={name}><a className="underline" href={baseUrl + root + "/jobs/" + jobId + "/files/" + name}>{name.split("/").pop()}</a></li>)}</ul>}
           {job.result != null && <>
             <IKComparison result={job.result} artifactBase={baseUrl + root + "/jobs/" + jobId + "/files/"} />
+            <CubeResult result={job.result} />
             <details><summary>Job details</summary><pre className="mt-2 max-h-64 overflow-auto text-xs">{JSON.stringify(job.result, null, 2)}</pre></details>
           </>}</div>}
       </section>
@@ -536,6 +584,17 @@ export default function MocopiRecording() {
   );
 }
 
+function CubeResult({ result }: { result: unknown }) {
+  const report = result as { mode?: string; attempt: number; grasp_success: boolean; lift_success: boolean;
+    place_success: boolean; placement_error_m: number; unexpected_contact_samples: number };
+  if (report.mode !== "dynamic_mujoco_only") return null;
+  return <div className="space-y-1 pb-2 text-sm">
+    <p className="font-medium">MuJoCo Cube 評価 · テイク {report.attempt + 1}</p>
+    <p>{[["把持", report.grasp_success], ["持ち上げ", report.lift_success], ["配置", report.place_success]]
+      .map(([label, success]) => `${label} ${success ? "合格" : "不合格"}`).join(" · ")}</p>
+    <p>最終位置のずれ {(report.placement_error_m * 1000).toFixed(1)} mm · 意図しない接触 {report.unexpected_contact_samples} サンプル</p>
+  </div>;
+}
 
 type IKStats = { rmse?: number; p95?: number; max?: number };
 type ArmMetrics = {

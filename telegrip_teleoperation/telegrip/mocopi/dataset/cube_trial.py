@@ -13,43 +13,59 @@ from .contact_ik import contact_details
 from .gripper_calibration import errors
 
 
-def _scene(plan, profile):
-    p = yaml.safe_load(Path(profile).read_text())
-    active = plan.get("active_sides", list(SUFFIX))
-    if len(active) != 1:
+def load_scene(active_sides, obstacles, profile):
+    """Validate Cube geometry and settings before recording or simulation."""
+    if len(active_sides) != 1 or active_sides[0] not in SUFFIX:
         raise ValueError("Cube evaluation requires a single-arm demonstration")
-    table = next((box for box in plan["obstacles"] if box["name"] == p["table_name"]), None)
+    if isinstance(profile, (str, Path)):
+        try:
+            profile = yaml.safe_load(Path(profile).read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            raise ValueError(f"Invalid Cube scene YAML: {exc}") from exc
+    if not isinstance(profile, dict) or not isinstance(profile.get("table_name"), str):
+        raise ValueError("Cube scene must specify the workcell obstacle in table_name")
+    p = dict(profile)
+    table = next((box for box in obstacles if box["name"] == p["table_name"]), None)
     if table is None or not np.allclose(table["rotation_deg"], 0):
-        raise ValueError("Plan must include a measured, axis-aligned table with the named obstacle")
-    values = np.asarray(
-        [
-            p[name]
-            for name in (
-                "cube_size_m",
-                "cube_mass_kg",
-                "surface_friction",
-                "lift_height_m",
-                "placement_tolerance_m",
-                "settle_s",
-            )
-        ],
-        dtype=float,
-    )
-    if not np.isfinite(values).all() or (values <= 0).any() or not 0.1 <= p["settle_s"] <= 10:
-        raise ValueError("Require positive physical parameters and a settle time of 0.1–10 s")
-    p["side"] = active[0]
+        raise ValueError(f"The workcell must include an axis-aligned table named {p['table_name']!r}")
+    for name in (
+        "cube_size_m",
+        "cube_mass_kg",
+        "surface_friction",
+        "lift_height_m",
+        "placement_tolerance_m",
+        "settle_s",
+    ):
+        value = p.get(name)
+        if type(value) not in (int, float) or not np.isfinite(value) or value <= 0:
+            raise ValueError(f"Cube scene {name} must be a positive number")
+    if not 0.1 <= p["settle_s"] <= 10:
+        raise ValueError("Cube scene settle_s must be between 0.1 and 10 seconds")
+    yaw = p.setdefault("cube_start_yaw_deg", 0)
+    if type(yaw) not in (int, float) or not np.isfinite(yaw):
+        raise ValueError("Cube scene cube_start_yaw_deg must be a finite number")
+    p["side"] = active_sides[0]
     p["table_top_m"] = table["center_m"][2] + table["half_size_m"][2]
-    footprint = np.asarray(table["half_size_m"][:2]) - p["cube_size_m"] / 2
+    yaw_rad = np.deg2rad(yaw)
+    start_half_width = p["cube_size_m"] / 2 * (abs(np.sin(yaw_rad)) + abs(np.cos(yaw_rad)))
     for name in ("cube_start_xy_m", "cube_goal_xy_m"):
-        xy = np.asarray(p[name], dtype=float)
+        half_width = start_half_width if name == "cube_start_xy_m" else p["cube_size_m"] / 2
+        footprint = np.asarray(table["half_size_m"][:2]) - half_width
+        try:
+            xy = np.asarray(p.get(name), dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Cube scene {name} must be a Base XY point in metres") from exc
         if (
             xy.shape != (2,)
             or not np.isfinite(xy).all()
             or np.any(np.abs(xy - table["center_m"][:2]) > footprint)
         ):
-            raise ValueError("The cube start and goal must fit within the table footprint")
+            raise ValueError(f"{name} must fit within the table footprint, including the size of the cube")
+        p[name] = xy.tolist()
     if np.linalg.norm(np.asarray(p["cube_goal_xy_m"]) - p["cube_start_xy_m"]) <= p["placement_tolerance_m"]:
         raise ValueError("The starting cube must be outside the placement tolerance")
+    if type(p.setdefault("robot_gravity_compensation", True)) is not bool:
+        raise ValueError("robot_gravity_compensation must be a boolean")
     return p
 
 
@@ -100,14 +116,11 @@ def simulate(config, plan, profile, output):
 
     if _blocking_reasons(plan, config):
         raise ValueError("Cube simulation requires a plan that passed kinematic checks")
-    p = _scene(plan, profile)
+    p = load_scene(plan.get("active_sides", list(SUFFIX)), plan["obstacles"], profile)
     spec = mujoco.MjSpec.from_file(str(full_model_path(config["robot"])))
     # The native example has only a proportional position servo. Cancel the CAD
     # robot's static weight to avoid sag at rest while keeping actuator/contact dynamics.
-    compensate = p.setdefault("robot_gravity_compensation", True)
-    if type(compensate) is not bool:
-        raise ValueError("robot_gravity_compensation must be a boolean")
-    if compensate:
+    if p["robot_gravity_compensation"]:
         for body in spec.bodies:
             if body.name.startswith(("l_", "r_")):
                 body.gravcomp = 1.0
@@ -144,9 +157,7 @@ def simulate(config, plan, profile, output):
     goals = np.deg2rad(
         np.asarray([[r["arms"][side]["joint_deg"][j] for side, j in dims] for r in plan["frames"]])
     )
-    yaw = float(p.get("cube_start_yaw_deg", 0))
-    if not np.isfinite(yaw):
-        raise ValueError("Cube yaw must be finite")
+    yaw = p["cube_start_yaw_deg"]
     freeq = model.joint("trial_cube_free").qposadr[0]
     freev = model.joint("trial_cube_free").dofadr[0]
     data.qpos[freeq + 3 : freeq + 7] = [np.cos(np.deg2rad(yaw) / 2), 0, 0, np.sin(np.deg2rad(yaw) / 2)]
@@ -219,7 +230,9 @@ def simulate(config, plan, profile, output):
         "schema": "dual_scorpion.human_gripper.cube_sim.v1",
         "mode": "dynamic_mujoco_only",
         "plan_sha256": bundle.signature(plan),
-        "profile_sha256": bundle.digest(Path(profile)),
+        "profile_sha256": bundle.signature(profile)
+        if isinstance(profile, dict)
+        else bundle.digest(Path(profile)),
         "scene": p,
         "peak_cube_contact_normal_force_n": peak_force,
         "peak_pad_normal_force_n": [max(row["finger_normal_force_n"][i] for row in trace) for i in range(2)],

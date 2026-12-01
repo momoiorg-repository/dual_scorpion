@@ -11,6 +11,7 @@ import yaml
 
 from ..camera import UvcCamera, recording_camera_specs
 from ..full_mujoco import SUFFIX, FullMujocoSimulation
+from ..obstacles import load_obstacles
 from ..receiver import MocopiReceiver
 from ..runtime import TrackingGate
 from . import gripper_bundle as bundle
@@ -195,13 +196,20 @@ class RecordingSources:
             for read, _, _ in self.accessories.values():
                 read.read()
 
+    def reference_sample(self, now, earliest):
+        with self.lock:
+            stamp, sample = self.latest.get("mocopi", (None, None))
+        if stamp is None or stamp < earliest or abs(now - stamp) > self.config["tracking"]["max_pair_dt_s"]:
+            raise ValueError("Mocopi pose is stale. Hold the reference point and mark again.")
+        return stamp, {str(key): value for key, value in sample.bones.items()}
+
     def capture(self, raw, stop, started):
         self.receiver.poll()
         s = self.settings
         return capture_session(
             self.capture_config,
             raw,
-            s.episode_time_s + (s.reference_time_s if s.reference_points else 0),
+            s.episode_time_s + (s.reference_time_s if s.reference_points else 0) + s.task_start_buffer_s,
             s.task,
             fake=s.fake,
             receiver=self.receiver,
@@ -221,6 +229,9 @@ class RecordingSources:
         mappings = None
         if not self.settings.raw_only and self.settings.preview:
             try:
+                obstacles = self.config.get("recording_obstacles")
+                if isinstance(obstacles, (str, Path)):
+                    obstacles = load_obstacles(obstacles)
                 sim = FullMujocoSimulation(
                     {
                         **self.config["robot"],
@@ -230,6 +241,7 @@ class RecordingSources:
                         "max_joint_step_deg": 12.0,
                     },
                     gui=False,
+                    obstacles=obstacles,
                 )
             except Exception as exc:
                 error = str(exc)

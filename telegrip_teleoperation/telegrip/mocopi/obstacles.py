@@ -51,7 +51,10 @@ def normalize_obstacles(document):
 
 def load_obstacles(path):
     path = Path(path)
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid workcell YAML: {exc}") from exc
     return normalize_obstacles(document)
 
 

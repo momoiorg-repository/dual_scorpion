@@ -51,6 +51,15 @@ def _pose_vector(matrix):
     return np.r_[matrix[:3, 3], Rotation.from_matrix(matrix[:3, :3]).as_quat()]
 
 
+def reference_position(bones, calibration, side):
+    tcp = bundle.absolute_targets(bones, calibration)[side]
+    if calibration.get("method") == "with_camera_table":
+        from .table_calibration import contact_from_tcp
+
+        return contact_from_tcp(tcp, calibration["sides"][side])
+    return tcp[:3, 3]
+
+
 def _verify_reference(session, calibration, path, config):
     if path is None:
         raise ValueError(
@@ -59,19 +68,14 @@ def _verify_reference(session, calibration, path, config):
     check = json.loads(Path(path).read_text())
     if check["mocopi_sha256"] != bundle.digest(session.root / "mocopi.jsonl"):
         raise ValueError("Reference check belongs to a different capture")
+    if calibration.get("method") == "with_camera_table" and check.get("point_kind") != "contact":
+        raise ValueError("Table calibration reference must declare point_kind: contact")
     expected, residual = [], []
     for point in check["points"]:
         side, stamp = point["side"], point["timestamp_s"]
         # Read both sides with the same clock and world transform as the demonstration.
         bones, _ = bundle.world_bones_at(session, stamp, config["tracking"]["max_pair_dt_s"], BONES.values())
-        tcp = bundle.absolute_targets(bones, calibration)[side]
-        target = tcp[:3, 3]
-        if calibration.get("method") == "with_camera_table":
-            from .table_calibration import contact_from_tcp
-
-            if check.get("point_kind") != "contact":
-                raise ValueError("Table calibration reference must declare point_kind: contact")
-            target = contact_from_tcp(tcp, calibration["sides"][side])
+        target = reference_position(bones, calibration, side)
         known = np.asarray(point["robot_point_m"], dtype=float)
         if known.shape != (3,) or not np.isfinite(known).all():
             raise ValueError("Expected a measured robot-base xyz in metres")
@@ -617,7 +621,7 @@ def run(
     samples = list(
         synchronize(session, calibration, config, fps=fps, gap=gap, start=start, end=end, active=active)
     )
-    scene = [] if obstacles is None else load_obstacles(obstacles)
+    scene = load_obstacles(obstacles) if isinstance(obstacles, (str, Path)) else obstacles
     phases = None
     if phases_path:
         import yaml

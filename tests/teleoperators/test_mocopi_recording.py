@@ -236,6 +236,162 @@ def test_half_rate_camera_rejected_at_30_hz():
     assert quality["duplicate_rate"] > 0.4
 
 
+def test_reference_points_fail_early_and_use_the_verified_pose_timestamp(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+    from telegrip.mocopi.dataset.recording_sources import RecordingSources
+
+    now = 100.0
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    points = [[0.0, 0.0, 0.1], [0.1, 0.0, 0.1], [0.0, 0.1, 0.1]]
+    settings = RecordingSettings(
+        "mocopi",
+        "local/test-marks",
+        "Cube",
+        "test-world",
+        reference_time_s=1,
+        reference_points=[{"side": "right", "robot_point_m": p} for p in points],
+    )
+    config = {"tracking": {"max_pair_dt_s": 0.08}}
+    recorder = EpisodeRecorder(config, settings, tmp_path / "session", tmp_path / "dataset")
+    offset = np.array([0.02, 0.0, -0.02])
+    recorder.calibration = {
+        "method": "with_camera_table",
+        "robot_from_world": np.eye(4),
+        "sides": {"right": {"source_from_tcp": np.eye(4), "tcp_to_contact_m": offset}},
+        "registration": {"threshold_m": 0.005},
+    }
+    sources = RecordingSources(config, settings, recorder.calibration, recorder._set_preview)
+    recorder.sources = sources
+    recorder._started(now, now)
+
+    with pytest.raises(ValueError, match="stale"):
+        recorder.control("mark")
+    now = 100.2
+    sources.observe("mocopi", now - 0.01, SimpleNamespace(bones={18: pose(points[0])}))
+    with pytest.raises(ValueError, match=r"right mark 1: 28\.3 mm"):
+        recorder.control("mark")
+    assert not recorder.mark_rows
+    with pytest.raises(ValueError, match="Confirm the World reference"):
+        recorder.control("next")
+
+    for index, point in enumerate(points):
+        now = 100.3 + index * 0.1
+        sources.observe("mocopi", now - 0.01, SimpleNamespace(bones={18: pose(point - offset)}))
+        recorder.control("mark")
+        assert recorder.mark_rows[-1]["timestamp_s"] == pytest.approx(now - 100.01)
+    assert recorder.task_start == pytest.approx(0.6)
+    assert len(recorder.mark_rows) == 3
+
+
+def test_reference_deadline_ends_the_take_without_starting_the_task(tmp_path):
+    settings = RecordingSettings(
+        "mocopi",
+        "local/test-deadline",
+        "Cube",
+        "test-world",
+        reference_time_s=0.1,
+        reference_points=[{"side": "left", "robot_point_m": [0.1, 0.1, 0.1]}],
+    )
+    recorder = EpisodeRecorder({}, settings, tmp_path / "session", tmp_path / "dataset")
+
+    class Capture:
+        def capture(self, _raw, stop, started):
+            now = time.monotonic()
+            started(now, now)
+            assert stop.wait(1)
+
+    recorder._capture(Capture(), tmp_path / "raw")
+    assert recorder.task_start is None
+    with pytest.raises(ValueError, match="timed out"):
+        recorder.control("mark")
+
+
+def test_cube_setup_snapshot_is_used_after_resuming(tmp_path, monkeypatch):
+    from telegrip.mocopi.dataset import cube_trial, recording_sources
+
+    monkeypatch.setattr(
+        bundle,
+        "load_calibration",
+        lambda *_args: {
+            "calibration_id": "offline",
+            "sides": {"right": {}},
+            "model_provenance": {"model": "with-camera"},
+            "world": {"reference_id": "test-world", "source": "mocopi", "tracking_mode": "upper_body"},
+            "evidence": "fake",
+        },
+    )
+    config = {"mocopi": {"tracking_mode": "upper_body"}}
+    obstacle = {"name": "bench", "center_m": [0.1, 0.1, 0.15], "half_size_m": [0.2, 0.3, 0.04]}
+    workcell = tmp_path / "workcell.yaml"
+    workcell.write_text(json.dumps({"schema": "dual_scorpion.mocopi.obstacles.v1", "obstacles": [obstacle]}))
+    scene = tmp_path / "cube.yaml"
+    profile = {
+        "table_name": "bench",
+        "cube_size_m": 0.04,
+        "cube_mass_kg": 0.03,
+        "surface_friction": 0.4,
+        "lift_height_m": 0.05,
+        "placement_tolerance_m": 0.02,
+        "settle_s": 0.2,
+        "cube_start_xy_m": [0.278, 0.1],
+        "cube_goal_xy_m": [0.2, 0.2],
+    }
+    settings = RecordingSettings(
+        "human-gripper",
+        "local/test-cube",
+        "Cube",
+        "test-world",
+        side="right",
+        park=[0.0] * 8,
+        fake=True,
+        calibration="fake.json",
+        obstacles=str(workcell),
+        cube_scene=str(scene),
+    )
+    scene.write_text(json.dumps({**profile, "cube_start_yaw_deg": 45}))
+    with pytest.raises(ValueError, match="cube_start_xy_m must fit"):
+        EpisodeRecorder(config, settings, tmp_path / "session", tmp_path / "dataset")
+
+    scene.write_text(json.dumps(profile))
+    first = EpisodeRecorder(config, settings, tmp_path / "session", tmp_path / "dataset")
+    assert first.status()["cube_setup"]["table_top_m"] == pytest.approx(0.19)
+    assert first.cube_scene["side"] == "right"
+    # Changing the YAML paths only affects newly created sessions.
+    workcell.write_text("changed workcell")
+    scene.write_text("changed scene")
+    resumed = EpisodeRecorder(config, settings, tmp_path / "session", tmp_path / "dataset")
+    assert resumed.obstacles == first.obstacles
+    assert cube_trial.load_scene(("right",), resumed.obstacles, resumed.cube_scene) == first.cube_scene
+
+    def plan(_config, _raw, _calibration, _output, *, obstacles, **_options):
+        assert obstacles == first.obstacles
+        return {settings.ik_mode: {"blocking_frames": 0}}
+
+    monkeypatch.setattr(pipeline, "run", plan)
+    resumed._make_plan({"raw": str(tmp_path / "raw"), "reference": "marks.json", "start_s": 0, "end_s": 1})
+    preview = recording_sources.RecordingSources(
+        {**config, "robot": {}, "recording_obstacles": resumed.obstacles},
+        settings,
+        resumed.calibration,
+        lambda _: None,
+    )
+    simulated = []
+
+    class Simulation:
+        def __init__(self, _config, *, gui, obstacles):
+            simulated.append((gui, obstacles))
+            preview.stop.set()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(recording_sources, "FullMujocoSimulation", Simulation)
+    preview._run_preview()
+    assert simulated == [(False, first.obstacles)]
+
+
 @pytest.mark.parametrize("recover_existing", [True, False])
 def test_mocopi_publish_protects_existing_data_and_rejects_bad_staging(
     tmp_path, monkeypatch, recover_existing
