@@ -19,10 +19,25 @@ GUI は新しい Dataset を `HF_LEROBOT_HOME/<repo-id>` に保存します。Ra
 4. 姿勢、World、開口角の計測は現物で行い、[机上校正手順](human_gripper_quickstart.md)の `human-gripper-table-wizard` か測定レシピを使います。**Enter table measurements** に計測した時刻・座標・角度を入力すれば、その場でレシピを生成して同じ校正処理を実行します。既存レシピも指定できます。この画面から生成する校正は片腕単位です。双腕の場合は既存の双腕レシピを指定します。**Independent rigidity validation** に未使用の計測 JSON を指定できます。
 5. **Calibration JSON** に検証済みの JSON を選び、**Inspect calibration** を開いて、モデル、Calibration ID、接触点、オフセット、位置と角度の検証結果を確認します。Mocopi の Reset やセンサー再装着後は、World と現物の整合を再検証します。
 
+## 物理カメラの設定と同時テスト
+
+1. **Physical cameras** で Head、Left Wrist、Right Wrist のうち使うカメラを有効にします。通常の Mocopi と HumanGripper のどちらでも、腕の選択と独立にカメラを選べます。Head をオフにした場合は、有効な手首カメラの取得時刻を Dataset の基準にします。Feature 名は実際の役割を維持します。
+2. **Device path** には映像取得用のパスを選びます。`/dev/v4l/by-id/` がない、または同型機のシリアル番号が重複する場合は `/dev/v4l/by-path/` で区別します。前回保存した GUI 設定が優先されます。**Use tracking defaults** は `tracking.yaml` の値を取り込み、Head では名前に C270 を含む候補が1台のときその安定パスを使います。手首カメラは映像を見て左右を確認してください。
+3. 初期モードは各640×480、30 FPS、MJPGです。**Supported capture modes** の候補は V4L2 から取得します。候補の取得には `v4l2-ctl`（v4l-utils）が必要です。同じ物理カメラの別名と、映像を返さないメタデータノードは収録時に拒否されます。
+4. 回転を時計回りの0°・90°・180°・270°から選びます。90°・270°では640×480の入力を幅480×高さ640で保存し、Dataset の形状は `(3, 640, 480)` になります。回転は取得時に1回だけ適用します。既存の Head 内部パラメータは校正と同じ解像度・向きの場合のみ保存します。SLAM ブリッジは校正済みの0°設定を使用します。
+5. 個別の **Test** で映像と左右を確認し、**Test enabled cameras together** を5〜30秒実行します。要求 FPS と実効 FPS、ネイティブと保存解像度、実 FOURCC、最大間隔、共通グリッドでの同期 P95・最大誤差・再利用率、カメラ読み取り遅延を確認できます。テストはカメラだけを開き、終了時にすべて解放します。ポートやモードを変更した後は再テストしてください。
+6. 3台を開いたときだけ FPS が下がる場合は、個別結果と比較して USB 帯域や給電を確認します。取得スレッドから保存側へJPEG処理を移し、各カメラのキューを8フレーム・64 MiBで制限しています。キュー飽和や切断は失敗として記録します。収録後の **Episode review** では各カメラの同期・JPEGエンコード・保存キューのピークを確認できます。
+
+物理カメラは `observation.images.head`、`observation.images.wrist_left`、`observation.images.wrist_right` のうち有効なものだけを出力します。MuJoCo の仮想カメラは `sim_*` のキーを使います。画像番号の飛びは OpenCV 取得から保存側への取りこぼし、間隔からの欠落数は推定、同一内容の繰り返しはピクセルのサンプルによる指標です。PC時刻から物理露光時刻やカメラ内部の伝送遅延は求めていません。収録グリッドはタスク開始以降の主カメラの最初のフレームを起点にし、要求・Dataset FPS と各行の同期しきい値を検証します。30 FPS設定で15 FPSしか得られないエピソードは棄却します。
+
+Managed Dataset の Resume と LeRobot の結合ではカメラの役割・出力サイズ・回転・要求 FPS・FOURCC・物理識別子を照合します。撮影条件を確認できない旧 Managed Dataset は読み出せます。追加収録・結合には条件が一致するデータを使用します。
+
+Leader/Follower の画像キーはユーザーが指定した名前で決まります。実機推論では **Inference → Camera bindings** で学習時の各画像キーに物理カメラを割り当て、同じ向きと構図に合わせてください。ACT・PI0.5 の設定で画像の3キーと回転後の形状を読めることを確認しています。Human Pose Dataset の Action は人の手首 Pose です。実機学習や推論には、Action・State の意味、関節順序、単位、正規化も照合してください。
+
 ## 収録
 
 1. **Mocopi + HumanGripper** を選びます。Repo ID、Task、エピソード数（例 100）、エピソード時間（例 30 秒）、Reset 時間（例 10 秒）、FPS（例 30）を設定します。片腕収録は駐機腕 8 関節を CAD 度で入力します。
-2. **Devices and tracking** に IP、UDP ポート、Tracking Mode、カメラ解像度・FPS・FOURCC、エンコーダポート・校正ファイル・Sensor ID・Mount ID を入力します。利用できる場合は `/dev/serial/by-id/` のパスを使います。Mocopi とカメラ・エンコーダの状態表示はセッション開始後に更新されます。
+2. **Devices and tracking** に IP、UDP ポート、Tracking Mode、エンコーダポート・校正ファイル・Sensor ID・Mount ID を入力します。利用できる場合は `/dev/serial/by-id/` のパスを使います。Mocopi とカメラ・エンコーダの状態表示はセッション開始後に更新されます。
 3. **Base reference marks** に `left X Y Z` または `right X Y Z` の行をメートル単位で3点以上入力します。通過済みの校正と同じ World Reference ID を使います。毎回、指定された基準点へ固定指外角で触れて **Mark contact** を押します。全点を採取してからタスクのタイマーが始まり、基準点と Reset 区間はタスクの映像から除外されます。
 4. 必要なら **Exclude last seconds (s)** を設定します。既定値は0秒です。例えば Episode time が30秒で末尾が2秒なら、終了直前の約2秒を変換から外します。**Next Episode**（→）で早く切り上げた場合も、押す直前の指定秒数を除外します。Raw の映像・Pose・エンコーダは残ります。短く切り上げて変換に必要な長さを下回った場合は、テイクを棄却します。単発 CLI の `capture --trim-end` は、途中で `q` を押すと指定秒数のバッファを追加収録する動作です。
 5. **Start Recording** で開始します。ライブ表示は既存の With Camera MJCF の hand-6dof IK を使い、最終変換は設定した IK を実行します。プレビューと Raw の書き込みは別に働きます。物理プレビューの映像は実カメラです。MuJoCo Simulation のみ仮想カメラを Dataset に保存します。

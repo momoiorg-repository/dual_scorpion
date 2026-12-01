@@ -44,6 +44,8 @@ def main():
     from sensor_msgs.msg import CameraInfo, Image
     from tf2_ros import TransformBroadcaster
 
+    if cfg["camera"].get("rotation", 0):
+        raise ValueError("The SLAM bridge needs its calibrated, unrotated head camera")
     intrinsics, k, d = load_intrinsics(
         cfg["slam"]["intrinsics"], [cfg["camera"]["width"], cfg["camera"]["height"]]
     )

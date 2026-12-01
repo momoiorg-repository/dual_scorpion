@@ -9,7 +9,7 @@ from scipy.spatial.transform import Rotation
 from ..geometry import inverse
 from . import gripper_bundle as bundle
 from .gripper_calibration import BONES, errors, transforms
-from .session import Session, nearest_index
+from .session import Session, accessory_stream, camera_profiles, camera_streams, nearest_index
 
 
 def _intervals(stamps):
@@ -47,6 +47,25 @@ def camera_quality(stamps, grid, period, *, gap_s=None):
     }
 
 
+def camera_measurements(stamps, rows, nominal_fps, writer=None):
+    gaps = np.diff(stamps)
+    periods = gaps * nominal_fps
+    read = [row["read_duration_s"] for row in rows if "read_duration_s" in row]
+    encoding = [row["encode_duration_s"] for row in rows if "encode_duration_s" in row]
+    return {
+        **_intervals(stamps),
+        "actual_fps": float((len(stamps) - 1) / (stamps[-1] - stamps[0])) if len(stamps) > 1 else None,
+        "max_interval_s": float(gaps.max()) if len(gaps) else None,
+        "requested_fps": nominal_fps,
+        "producer_skipped_frames": sum(row.get("skipped_frames", 0) for row in rows),
+        "estimated_gap_frames": int(np.maximum(0, np.rint(periods) - 1).sum()),
+        "sampled_content_repeats": sum(row.get("sampled_content_repeat", False) for row in rows),
+        "read_latency_s": errors(read) if read else None,
+        "encoding_latency_s": errors(encoding) if encoding else None,
+        "writer": writer,
+    }
+
+
 def sync_report(session, fps, start=None, end=None, *, max_gap_s=0.06):
     if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(max_gap_s) or max_gap_s <= 0:
         raise ValueError("Use 1..120 fps and a finite positive synchronization gap")
@@ -60,31 +79,32 @@ def sync_report(session, fps, start=None, end=None, *, max_gap_s=0.06):
     grid = start + np.arange(1 + int(np.floor((end - start) * fps + 1e-8))) / fps
     if len(grid) < 2:
         raise ValueError("Report requires at least two target timestamps")
-    cameras = {"head": session.camera_times}
     encoders = {}
-    if session.meta.get("accessories"):
-        from .gripper_pipeline import _stream
-
-        for name in session.meta["accessories"]:
-            rows, stamps = _stream(session, name)
-            if name.startswith("wrist_"):
-                cameras[name] = stamps
-            elif name.startswith("gripper_"):
-                span = _motion_window(stamps, grid, max_gap_s)
-                latency = [
-                    row.get("read_duration_s", 0.0)
-                    for row, stamp in zip(rows, stamps, strict=True)
-                    if grid[0] - max_gap_s <= stamp <= grid[-1] + max_gap_s
-                ]
-                if not np.isfinite(latency).all() or any(item < 0 for item in latency):
-                    raise ValueError(f"{name} has invalid read durations")
-                span["read_latency_s"] = errors(latency) if latency else None
-                span["passes"] = span["passes"] and bool(latency) and max(latency) <= min(max_gap_s, 1 / fps)
-                encoders[name] = span
-    camera_stats = {
-        name: {**_intervals(stamps), **camera_quality(stamps, grid, 1 / fps)}
-        for name, stamps in cameras.items()
-    }
+    for name in session.meta.get("accessories", {}):
+        if name.startswith("gripper_"):
+            rows, stamps = accessory_stream(session, name)
+            span = _motion_window(stamps, grid, max_gap_s)
+            latency = [
+                row.get("read_duration_s", 0.0)
+                for row, stamp in zip(rows, stamps, strict=True)
+                if grid[0] - max_gap_s <= stamp <= grid[-1] + max_gap_s
+            ]
+            if not np.isfinite(latency).all() or any(item < 0 for item in latency):
+                raise ValueError(f"{name} has invalid read durations")
+            span["read_latency_s"] = errors(latency) if latency else None
+            span["passes"] = span["passes"] and bool(latency) and max(latency) <= min(max_gap_s, 1 / fps)
+            encoders[name] = span
+    camera_stats = {}
+    profiles = camera_profiles(session)
+    for name, (rows, stamps) in camera_streams(session).items():
+        profile = profiles[name]
+        window = (stamps >= start - 1 / fps) & (stamps <= end + 1 / fps)
+        frames = [row for row, keep in zip(rows, window, strict=True) if keep]
+        nominal = profile.get("nominal_fps") or profile.get("fps") or fps
+        measured = camera_measurements(stamps[window], frames, nominal, writer=profile.get("writer"))
+        quality = camera_quality(stamps, grid, 1 / fps)
+        enough_fps = (measured["actual_fps"] or 0) >= 0.9 * max(fps, nominal)
+        camera_stats[name] = {**measured, **quality, "passes": quality["passes"] and enough_fps}
     poses = {"mocopi": _motion_window(session.motion_times, grid, max_gap_s)}
     if session.slam_times is not None:
         poses["slam"] = _motion_window(session.slam_times, grid, max_gap_s)

@@ -6,12 +6,16 @@ from pathlib import Path
 
 import numpy as np
 
+from lerobot.datasets.camera_profiles import camera_compatibility
+
 from .session import (
     ACTION_NAMES,
     POSE_BONES,
     STATE_NAMES,
     Session,
     aligned_segments,
+    camera_profiles,
+    camera_streams,
     fused_pose_vectors,
     pose_vectors,
 )
@@ -34,6 +38,7 @@ def convert_sessions(
     max_sync_s=0.08,
     allow_mixed_sources=False,
     allow_unverified_reference=False,
+    windows=None,
 ):
     """Create one dataset; episodes split at missing/unsynchronized intervals.
 
@@ -73,20 +78,30 @@ def convert_sessions(
             raise ValueError(
                 "SLAM sessions use different head calibrations; review references before combining"
             )
-    sizes = {(int(s.meta["camera"]["height"]), int(s.meta["camera"]["width"])) for s in sessions}
-    if len(sizes) != 1:
-        raise ValueError("All sessions must have the same camera resolution")
-    height, width = sizes.pop()
-    if min(height, width) <= 0 or height % 2 or width % 2:
+    cameras = camera_profiles(sessions[0])
+    if any(camera_compatibility(camera_profiles(s)) != camera_compatibility(cameras) for s in sessions[1:]):
+        raise ValueError("All sessions must have compatible camera roles, modes, rotation and identity")
+    if any(min(p["width"], p["height"]) <= 0 or p["width"] % 2 or p["height"] % 2 for p in cameras.values()):
         raise ValueError("Video width/height must be positive even numbers")
-    plans = [(session, *aligned_segments(session, fps, max_sync_s)) for session in sessions]
+    plans = []
+    for idx, session in enumerate(sessions):
+        start, end = windows[idx] if windows else (None, None)
+        if len(cameras) > 1:
+            from .gripper_quality import sync_report
+
+            if not sync_report(session, fps, start, end, max_gap_s=max_sync_s)["passes"]:
+                raise ValueError(f"Incompatible camera timing in {session.root}")
+        plans.append((session, *aligned_segments(session, fps, max_sync_s, start_s=start, end_s=end)))
     if not any(len(segment) >= 2 for _, segments, _ in plans for segment in segments):
         raise ValueError("No synchronized segments with at least two samples")
     features = {
-        "observation.images.head": {
-            "dtype": "video",
-            "shape": (3, height, width),
-            "names": ["channels", "height", "width"],
+        **{
+            f"observation.images.{name}": {
+                "dtype": "video",
+                "shape": (3, info["height"], info["width"]),
+                "names": ["channels", "height", "width"],
+            }
+            for name, info in cameras.items()
         },
         "observation.state": {"dtype": "float32", "shape": (len(STATE_NAMES),), "names": STATE_NAMES},
         "observation.mocopi.raw_state": {
@@ -147,9 +162,12 @@ def convert_sessions(
         "timestamp_semantics": "LeRobot timestamp is episode grid time; capture times are relative to each raw session",
         "episodes": [],
         "sessions": [],
+        "cameras": cameras,
+        "camera_role": sessions[0].camera_role,
     }
     try:
         for session, segments, quality in plans:
+            streams = camera_streams(session)
             session_id = len(manifest["sessions"])
             manifest["sessions"].append(
                 {
@@ -161,6 +179,7 @@ def convert_sessions(
                     "trim_end_s": session.meta.get("trim_end_s", 0.0),
                     "usable_end_s": session.meta.get("usable_end_s"),
                     "camera": session.meta["camera"],
+                    "cameras": camera_profiles(session),
                     "mocopi": session.meta["mocopi"],
                     "camera_index_sha256": _sha256(session.root / "camera.jsonl"),
                     "motion_sha256": _sha256(session.root / "mocopi.jsonl"),
@@ -188,16 +207,23 @@ def convert_sessions(
                 vectors = [fused_pose_vectors(session, item, previous) for item in segment]
                 raw_vectors = [pose_vectors(session.motion[item["motion"]], raw_previous) for item in segment]
                 for index, item in enumerate(segment[:-1]):
-                    image = cv2.imread(str(session.root / session.camera[item["camera"]]["file"]))
-                    if image is None or image.shape != (height, width, 3):
-                        raise ValueError(f"Invalid camera frame {item['camera']} in {session.root}")
+                    images = {}
+                    for name, info in cameras.items():
+                        frame_index = item["camera"] if name == session.camera_role else item["wrist"][name]
+                        path = (session.root / streams[name][0][frame_index]["file"]).resolve()
+                        if not path.is_relative_to(session.root):
+                            raise ValueError(f"Invalid {name} image location")
+                        image = cv2.imread(str(path))
+                        if image is None or image.shape != (info["height"], info["width"], 3):
+                            raise ValueError(f"Invalid {name} frame {frame_index} in {session.root}")
+                        images[f"observation.images.{name}"] = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
                     state = np.concatenate([vectors[index][name] for name, _ in POSE_BONES])
                     action = np.concatenate(
                         [vectors[index + 1][f"{side}_hand"] for side in ("left", "right")]
                     )
                     data = {
                         "task": session.meta["task"],
-                        "observation.images.head": cv2.cvtColor(image, cv2.COLOR_BGR2RGB),
+                        **images,
                         "observation.state": state,
                         "observation.mocopi.raw_state": np.concatenate(
                             [raw_vectors[index][name] for name, _ in POSE_BONES]

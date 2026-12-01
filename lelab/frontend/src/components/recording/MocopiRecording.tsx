@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useApi } from "@/contexts/ApiContext";
+import MocopiCameraSettings, { CameraQuality, type CameraMetrics } from "./MocopiCameraSettings";
+import type { ManagedCamera as Camera, ManagedCameraRole } from "@/lib/cameraConfig";
 import HardwareReplayDialog from "./HardwareReplayDialog";
 import TableCalibrationMeasurements from "./TableCalibrationMeasurements";
 import EpisodeViewer from "@/components/dataset/EpisodeViewer";
 import { getEpisode, type EpisodeDetail } from "@/lib/datasetApi";
 import UrdfViewer from "@/components/UrdfViewer";
 
-type Camera = { device: string | number; width: number; height: number; fps: number; fourcc: string };
 type Gripper = { port: string; motor_calibration: string; sensor_id: string; mount_id: string };
 type Mode = "mocopi" | "human-gripper" | "mujoco";
 type Config = {
@@ -22,7 +23,7 @@ type Config = {
 type Attempt = {
   attempt: number; status: string; reason?: string; raw: string; duration_s?: number;
   frame_count?: number; dataset_episode_index?: number; calibration_id?: string;
-  metrics?: unknown; quality?: { passes?: boolean }; plan?: string; reference?: string; trim_end_s?: number;
+  metrics?: unknown; quality?: { passes?: boolean; camera?: Record<string, CameraMetrics> }; plan?: string; reference?: string; trim_end_s?: number;
 };
 type Preview = {
   joints?: Record<string, number>; images?: Record<string, string>;
@@ -35,14 +36,15 @@ type Status = {
   converted_episodes: number; rejected_episodes: number; failed_episodes: number;
   remaining_s: number | null; phase_elapsed_seconds: number; reference_index: number;
   reference_required: number; episodes: Attempt[]; error: string | null; disk_free_bytes: number;
-  preview: Preview; device_status: Record<string, { hz: number; age_s: number; count?: number; physical_deg?: number; joint_deg?: number; gaps?: number; invalid?: number; bones?: number[]; error?: string; epoch?: number; read_duration_s?: number }>;
+  preview: Preview; device_status: Record<string, CameraMetrics & { hz: number; age_s: number; count?: number; physical_deg?: number; joint_deg?: number; gaps?: number; invalid?: number; bones?: number[]; error?: string; epoch?: number; read_duration_s?: number }>;
   dataset: { repo_id: string; episodes: number; path: string } | null;
   settings: { repo_id: string; task: string; fps: number; mode: Mode; raw_only?: boolean; fake?: boolean; reference_points: { side: string; robot_point_m: number[] }[] };
 };
 type Stored = { id: string; phase: string; saved_episodes: number; settings: Status["settings"] };
 type Calibration = { path: string; calibration_id: string; evidence: string; sides: string[]; world: { reference_id: string } };
 
-const cameraDefaults: Camera = { device: "/dev/video0", width: 640, height: 480, fps: 30, fourcc: "MJPG" };
+const cameraDefaults: Camera = { device: "", name: "Head camera", enabled: true, width: 640, height: 480, fps: 30, fourcc: "MJPG", rotation: 0 };
+const wristDefaults: Camera = { ...cameraDefaults, name: "", enabled: false };
 const fallback: Config = {
   mode: "human-gripper", repo_id: "local/hg-run", task: "Pick and place the cube", reference_id: "",
   num_episodes: 10, episode_time_s: 30, trim_end_s: 0, reset_time_s: 10, countdown_s: 3, fps: 30,
@@ -58,7 +60,15 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="grid gap-1.5 text-sm text-muted-foreground"><span>{label}</span>{children}</label>;
 }
 function loadConfig(): Config {
-  try { return { ...fallback, ...JSON.parse(localStorage.getItem("lelab.mocopi.settings") || "{}") }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem("lelab.mocopi.settings") || "{}") as Partial<Config>;
+    const camera = { ...cameraDefaults, ...saved.camera };
+    const wrist_cameras = Object.fromEntries(Object.entries(saved.wrist_cameras ?? {}).map(([side, wrist]) => [
+      side, { ...wristDefaults, ...wrist, enabled: wrist.enabled ?? true,
+        device: wrist.device === "/dev/video0" && wrist.device === camera.device && wrist.rotation === undefined ? "" : wrist.device },
+    ]));
+    return { ...fallback, ...saved, camera, wrist_cameras };
+  }
   catch { return fallback; }
 }
 const keyboardAction = (phase: string, key: string) => {
@@ -78,7 +88,7 @@ export default function MocopiRecording() {
   const [sessions, setSessions] = useState<Stored[]>([]);
   const [calibrations, setCalibrations] = useState<Calibration[]>([]);
   const [ports, setPorts] = useState<string[]>([]);
-  const [cameraOptions, setCameraOptions] = useState<string[]>([]);
+  const [cameraTestBusy, setCameraTestBusy] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [calibrationJob, setCalibrationJob] = useState({ command: "cad", side: "left", closed_cad_deg: "", fit: "", validation: "", recipe: "", measurement: "" });
@@ -174,7 +184,7 @@ export default function MocopiRecording() {
       if (cfg.mode === "mujoco") {
         const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
         void run("/start", { ...rest, reference_id: "virtual", reference_points: [], fake: false, trim_end_s: 0,
-          grippers: {}, wrist_cameras: {} });
+          camera: { ...cameraDefaults, device: "simulation", fps: cfg.fps }, grippers: {}, wrist_cameras: {} });
         return;
       }
       const marks = cfg.reference_points.trim().split("\n").filter(Boolean).map(row => {
@@ -193,24 +203,30 @@ export default function MocopiRecording() {
   function captureCalibrationTake() {
     const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
     void run("/start", { ...rest, mode: "mocopi", raw_only: true, repo_id: "local/calibration-raw",
-      num_episodes: 1, trim_end_s: 0, resume_dataset: false, wrist_cameras: {}, grippers: {}, reference_points: [],
+      num_episodes: 1, trim_end_s: 0, resume_dataset: false, grippers: {}, reference_points: [],
       source_ip: source_ip || null });
   }
   const control = (name: string) => void run("/sessions/" + id + "/" + name, {});
   const calibrationFields = {
     cad: ["closed_cad_deg"], pivot: ["fit", "validation"], calibrate: ["recipe", "fit", "validation", "closed_cad_deg"], rigidity: ["measurement"],
   }[calibrationJob.command] ?? [];
-  const cameraForm = (name: string, value: Camera, change: (next: Camera) => void) => (
-    <div className="space-y-3">
-      <h3 className="text-sm font-medium">{name}</h3>
-      <div className={fields}>
-        <Field label="Camera device"><input list="mc-camera-options" className={inputStyle} value={value.device}
-          onChange={e => change({ ...value, device: /^\d+$/.test(e.target.value) ? Number(e.target.value) : e.target.value })} /></Field>
-        {(["width", "height", "fps"] as const).map(key => <Field key={key} label={key}><input className={inputStyle} type="number" value={value[key]} onChange={e => change({ ...value, [key]: Number(e.target.value) })} /></Field>)}
-        <Field label="FOURCC"><input className={inputStyle} maxLength={4} value={value.fourcc} onChange={e => change({ ...value, fourcc: e.target.value })} /></Field>
-      </div>
-    </div>
-  );
+  const changeCamera = (role: ManagedCameraRole, camera: Camera) => setCfg(old => role === "head"
+    ? { ...old, camera }
+    : { ...old, wrist_cameras: { ...old.wrist_cameras, [role === "wrist_left" ? "left" : "right"]: camera } });
+  const seedCameras = useCallback((defaults: Partial<Record<ManagedCameraRole, Camera>>, overwrite: boolean) => {
+    setCfg(old => {
+      const wrists = { ...old.wrist_cameras };
+      for (const side of ["left", "right"] as const) {
+        const preset = defaults[side === "left" ? "wrist_left" : "wrist_right"];
+        if (preset && (overwrite || !wrists[side])) wrists[side] = { ...wristDefaults, ...preset };
+      }
+      return {
+        ...old, wrist_cameras: wrists,
+        camera: defaults.head && (overwrite || (!old.camera.device && old.camera.enabled))
+          ? { ...cameraDefaults, ...defaults.head } : old.camera,
+      };
+    });
+  }, []);
   const preview = status?.preview;
   const [virtualTargets, setVirtualTargets] = useState<number[]>(Array(16).fill(0));
   function setVirtualTarget(index: number, value: number) {
@@ -288,22 +304,24 @@ export default function MocopiRecording() {
             <Field label="Static workcell YAML"><input className={inputStyle} value={cfg.obstacles} onChange={e => set("obstacles", e.target.value)} /></Field>
           </>}
           {cfg.mode === "mocopi" && <Field label="World reference ID"><input className={inputStyle} value={cfg.reference_id} onChange={e => set("reference_id", e.target.value)} /></Field>}
-          <details className="space-y-4 rounded-lg border p-3">
+          {cfg.mode !== "mujoco" ? <details className="space-y-4 rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm font-medium">Physical cameras</summary>
+            <MocopiCameraSettings api={api} cameras={{ head: cfg.camera, wrist_left: cfg.wrist_cameras.left ?? wristDefaults,
+              wrist_right: cfg.wrist_cameras.right ?? wristDefaults }} change={changeCamera} seed={seedCameras}
+              fake={cfg.fake && cfg.mode === "mocopi"} fps={cfg.fps} onBusy={setCameraTestBusy} />
+          </details> : <p className="text-sm text-muted-foreground">Virtual overview and wrist cameras from MuJoCo.</p>}
+          {cfg.mode !== "mujoco" && <details className="space-y-4 rounded-lg border p-3">
             <summary className="cursor-pointer text-sm font-medium">Devices and tracking</summary>
             <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => {
               void api<{ ports: { port?: string; device?: string }[] | string[] }>(root + "/serial-ports").then(r => setPorts(r.ports.map(p => typeof p === "string" ? p : p.port ?? p.device ?? ""))).catch(e => setError(e.message));
-            }}>List serial ports</Button><Button size="sm" variant="outline" onClick={() => {
-              void api<{ cameras: { id?: string | number; device?: string }[] }>("/available-cameras").then(r => setCameraOptions((r.cameras ?? []).map(c => String(c.device ?? c.id)))).catch(e => setError(e.message));
-            }}>List cameras</Button></div>
+            }}>List serial ports</Button></div>
             <datalist id="mc-port-options">{ports.map(p => <option key={p} value={p} />)}</datalist>
-            <datalist id="mc-camera-options">{cameraOptions.map(p => <option key={p} value={p} />)}</datalist>
             <div className={fields}>
               <Field label="UDP listen IP"><input className={inputStyle} value={cfg.host} onChange={e => set("host", e.target.value)} /></Field>
               <Field label="UDP port"><input className={inputStyle} type="number" value={cfg.port} onChange={e => set("port", Number(e.target.value))} /></Field>
               <Field label="Sender IP (optional)"><input className={inputStyle} value={cfg.source_ip} onChange={e => set("source_ip", e.target.value)} /></Field>
               <Field label="Tracking mode"><select className={inputStyle} value={cfg.tracking_mode} onChange={e => set("tracking_mode", e.target.value)}><option value="upper_body">Upper body</option><option value="standard">Standard</option></select></Field>
             </div>
-            {cameraForm("Head camera", cfg.camera, c => set("camera", c))}
             {cfg.mode === "human-gripper" && ["left", "right"].map(side => {
               if (cfg.side && cfg.side !== side) return null;
               const gripper = cfg.grippers[side] ?? { port: "", motor_calibration: "", sensor_id: "", mount_id: "" };
@@ -312,14 +330,11 @@ export default function MocopiRecording() {
                 <div className={fields}>{Object.entries(gripper).map(([k, v]) => <Field key={k} label={k.replace(/_/g, " ")}>
                   <input className={inputStyle} list={k === "port" ? "mc-port-options" : undefined} value={v}
                     onChange={e => set("grippers", { ...cfg.grippers, [side]: { ...gripper, [k]: e.target.value } })} /></Field>)}</div>
-                <label className="text-sm"><input className="mr-1" type="checkbox" checked={Boolean(cfg.wrist_cameras[side])}
-                  onChange={e => { const next = { ...cfg.wrist_cameras }; if (e.target.checked) next[side] = cameraDefaults; else delete next[side]; set("wrist_cameras", next); }} /> Wrist camera</label>
-                {cfg.wrist_cameras[side] && cameraForm(side + " wrist", cfg.wrist_cameras[side], c => set("wrist_cameras", { ...cfg.wrist_cameras, [side]: c }))}
               </div>;
             })}
-          </details>
+          </details>}
           <div className="flex flex-wrap gap-2">
-            <Button onClick={start}>Start Recording</Button>
+            <Button onClick={start} disabled={cameraTestBusy && cfg.mode !== "mujoco"}>Start Recording</Button>
             <select aria-label="Recover recording" className={inputStyle} value={id} onChange={e => { setStatus(null); setId(e.target.value); }}>
               <option value="">Open a saved session</option>
               {sessions.map(s => <option key={s.id} value={s.id}>{s.settings.repo_id} · {s.saved_episodes} · {s.phase}</option>)}
@@ -384,7 +399,7 @@ export default function MocopiRecording() {
               </label>)}
             </div>}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-              {Object.entries(preview?.images ?? {}).map(([name, data]) => <figure key={name}><img className="aspect-video w-full rounded-lg object-cover" src={"data:image/jpeg;base64," + data} alt={name + " camera"} /><figcaption className="text-xs text-muted-foreground">{name.replace(/_/g, " ")}</figcaption></figure>)}
+              {Object.entries(preview?.images ?? {}).map(([name, data]) => <figure key={name}><img className="max-h-56 w-full rounded-lg object-contain" src={"data:image/jpeg;base64," + data} alt={name + " camera"} /><figcaption className="text-xs text-muted-foreground">{name.replace(/_/g, " ")}</figcaption></figure>)}
             </div>
             <div className="grid gap-2 text-sm md:grid-cols-2">
               {Object.entries(status?.device_status ?? {}).map(([name, data]) => <div className="rounded border p-2" key={name}>
@@ -392,6 +407,7 @@ export default function MocopiRecording() {
                 {data.count != null && <div>Count {data.count} · physical {data.physical_deg?.toFixed(1)}° · CAD {data.joint_deg?.toFixed(1)}°</div>}
                 {data.gaps != null && <div>Frame gaps {data.gaps} · invalid {data.invalid} · epoch {data.epoch} · bones {data.bones?.join(", ")}</div>}
                 {data.read_duration_s != null && <div>Read latency {(data.read_duration_s * 1000).toFixed(1)} ms</div>}
+                {data.width && <div>Saved {data.width}×{data.height} · {data.actual_fourcc ?? data.fourcc} · writer {data.writer?.queue_size ?? "—"}/{data.writer?.queue_capacity ?? "—"}</div>}
                 {data.error && <div className="text-red-400">{data.error}</div>}
               </div>)}
               {Object.entries(preview?.tcp ?? {}).map(([side, detail]) => <div key={side}>{side} TCP · {(detail.position_error_m * 1000).toFixed(1)} mm · {detail.orientation_error_deg.toFixed(1)}°</div>)}
@@ -439,6 +455,8 @@ export default function MocopiRecording() {
           <summary className="cursor-pointer text-sm">Take {row.attempt + 1} · {row.status}{row.dataset_episode_index != null ? " · Dataset episode " + row.dataset_episode_index : ""}{row.reason ? " · " + row.reason : ""}</summary>
           <div className="space-y-2 pt-2 text-sm">
             <p>{status.settings.task} · {row.raw} · {row.frame_count ?? "—"} camera frames · {row.duration_s?.toFixed(2) ?? "—"} s</p>
+            {row.quality?.camera && <div className="grid gap-2 md:grid-cols-3">{Object.entries(row.quality.camera).map(([role, quality]) =>
+              <CameraQuality key={role} role={role} quality={quality} />)}</div>}
             <pre className="max-h-52 overflow-auto rounded bg-muted/50 p-2 text-xs">{JSON.stringify({ calibration: row.calibration_id, quality: row.quality, metrics: row.metrics }, null, 2)}</pre>
             {!isRunning && status.settings.mode === "human-gripper" && ["accepted", "converted"].includes(row.status) &&
               <label className="block"><input type="checkbox" checked={selectedTakes.includes(row.attempt)}

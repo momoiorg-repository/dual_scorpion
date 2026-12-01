@@ -4,11 +4,13 @@ import hashlib
 import json
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import yaml
 
 from ..camera import UvcCamera
+from .camera_writer import CameraWriter
 from .gripper_calibration import SIDES
 
 
@@ -104,11 +106,7 @@ class AccessoryRecorder:
                 name,
                 camera,
                 0.0,
-                {
-                    "height": config["height"],
-                    "width": config["width"],
-                    "timestamp": "pc_monotonic_camera_read",
-                },
+                dict(camera.metadata),
                 directory=directory,
             )
         return self.streams
@@ -122,26 +120,39 @@ class AccessoryRecorder:
             try:
                 previous = float("-inf")
                 with (self.output / metadata["file"]).open("x", encoding="utf-8") as file:
-                    while not self.stop.is_set():
-                        start = time.monotonic()
-                        stamp, data = source.read()
-                        if stamp <= previous:
-                            raise ValueError(f"{name} timestamps stopped increasing")
-                        previous = stamp
-                        if directory is not None:
-                            import cv2
-
-                            if data.shape != (metadata["height"], metadata["width"], 3):
-                                raise ValueError(f"{name} camera resolution changed")
-                            target = directory / f"{metadata['frames']:08d}.jpg"
-                            if not cv2.imwrite(str(target), data):
-                                raise OSError(f"Could not write {target}")
-                            data = {"file": str(target.relative_to(self.output))}
-                        file.write(
-                            json.dumps({"timestamp_s": stamp - self.origin, **data}, allow_nan=False) + "\n"
-                        )
-                        metadata["frames"] += 1
-                        self.stop.wait(max(0, period - (time.monotonic() - start)))
+                    queue = CameraWriter(self.output, file, name) if directory is not None else nullcontext()
+                    with queue as writer:
+                        while not self.stop.is_set():
+                            start = time.monotonic()
+                            stamp, data = source.read()
+                            if stamp <= previous:
+                                raise ValueError(f"{name} timestamps stopped increasing")
+                            previous = stamp
+                            if writer is not None:
+                                if data.shape != (metadata["height"], metadata["width"], 3):
+                                    raise ValueError(f"{name} camera resolution changed")
+                                target = directory / f"{metadata['frames']:08d}.jpg"
+                                row = {
+                                    "timestamp_s": stamp - self.origin,
+                                    "file": str(target.relative_to(self.output)),
+                                    "frame_id": getattr(source, "last_frame_id", metadata["frames"]),
+                                    **getattr(source, "last_metrics", {}),
+                                }
+                                try:
+                                    writer.submit(row, data)
+                                finally:
+                                    metadata["writer"] = writer.stats()
+                                    if reporter := getattr(source, "report_writer_stats", None):
+                                        reporter(metadata["writer"])
+                            else:
+                                file.write(
+                                    json.dumps({"timestamp_s": stamp - self.origin, **data}, allow_nan=False)
+                                    + "\n"
+                                )
+                            metadata["frames"] += 1
+                            self.stop.wait(max(0, period - (time.monotonic() - start)))
+                    if writer is not None:
+                        metadata["writer"] = writer.stats()
             except Exception as exc:
                 self.errors.append(exc)
                 self.stop.set()

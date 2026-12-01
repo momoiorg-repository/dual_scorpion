@@ -5,8 +5,6 @@ import json
 import sys
 import threading
 import time
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
@@ -14,19 +12,15 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from ..calibration import HeadCalibration
-from ..camera import UvcCamera, intrinsics_id, load_intrinsics
+from ..camera import UvcCamera, camera_metadata, intrinsics_id, load_intrinsics
 from ..geometry import pose, validate_pose
 from ..receiver import MocopiReceiver
 from ..slam import SlamReceiver
 from ..sources import fake_pair
+from .camera_writer import CameraWriter, write_json_line
 
 REQUIRED_BONES = (0, 10, 12, 13, 14, 16, 17, 18)
 SCHEMA = "dual_scorpion.mocopi.capture.v1"
-
-
-def _json_line(file, row):
-    file.write(json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n")
-    file.flush()
 
 
 def _count_rows_until(path, end_s):
@@ -35,6 +29,21 @@ def _count_rows_until(path, end_s):
         return 0
     with path.open(encoding="utf-8") as file:
         return sum(json.loads(line)["timestamp_s"] <= end_s for line in file if line.strip())
+
+
+def _summarize_camera_capture(root, metadata):
+    from .gripper_quality import camera_measurements
+    from .session import _read_rows
+
+    profiles = {"camera": metadata["camera"]}
+    profiles.update(
+        {name: spec for name, spec in metadata.get("accessories", {}).items() if name.startswith("wrist_")}
+    )
+    for name, spec in profiles.items():
+        path = root / f"{name}.jsonl"
+        rows, stamps = _read_rows(path)
+        nominal = spec.get("nominal_fps") or spec.get("fps") or metadata["camera"]["nominal_fps"]
+        spec["capture_metrics"] = camera_measurements(stamps, rows, nominal, spec.get("writer"))
 
 
 def set_usable_end(root, metadata, *, end_s, trim_end_s):
@@ -58,11 +67,15 @@ class FakeCamera:
         self.period = 1 / float(config["fps"])
         self.next_frame = time.monotonic()
         self.index = 0
+        self.metadata = {**camera_metadata(config), "actual_fourcc": None, "timestamp": "fake_pc_monotonic"}
+        self.last_frame_id = 0
+        self.last_metrics = {}
 
     def read(self):
         import cv2
 
-        time.sleep(max(0, self.next_frame - time.monotonic()))
+        started = time.monotonic()
+        time.sleep(max(0, self.next_frame - started))
         stamp = time.monotonic()
         self.next_frame = stamp + self.period
         image = np.zeros((self.height, self.width, 3), dtype=np.uint8)
@@ -77,6 +90,16 @@ class FakeCamera:
             2,
         )
         self.index += 1
+        if self.metadata["rotation"]:
+            from lerobot.cameras.utils import clockwise_camera_rotation, get_cv2_rotation
+
+            image = cv2.rotate(image, get_cv2_rotation(clockwise_camera_rotation(self.metadata["rotation"])))
+        self.last_frame_id = self.index
+        self.last_metrics = {
+            "read_duration_s": stamp - started,
+            "skipped_frames": 0,
+            "sampled_content_repeat": False,
+        }
         return stamp, image
 
     def close(self):
@@ -179,6 +202,7 @@ def capture_session(
     manual_stop=None,
     accessories=None,
     accessory_sources=None,
+    camera_role="head",
     keep_devices=False,
     on_started=None,
 ):
@@ -199,10 +223,12 @@ def capture_session(
     if accessories is not None and (fake or reference_id is None):
         raise ValueError("Live gripper capture needs an explicit reference ID and real sources")
     has_accessories = accessories is not None or bool(accessory_sources)
+    config_camera = config["camera"]
+    if head_source == "slam" and (camera_role != "head" or config_camera.get("rotation", 0)):
+        raise ValueError("The SLAM bridge needs its calibrated, unrotated head camera")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     (output / "images").mkdir()
-    config_camera = config["camera"]
     origin = time.monotonic()
     metadata = {
         "schema": SCHEMA,
@@ -212,11 +238,9 @@ def capture_session(
         "requested_duration_s": float(duration),
         "trim_end_s": float(trim_end_s),
         "stop_method": "duration",
+        "camera_role": camera_role,
         "camera": {
-            "device": str(config_camera["device"]),
-            "width": config_camera["width"],
-            "height": config_camera["height"],
-            "nominal_fps": config_camera["fps"],
+            **camera_metadata(config_camera),
             "timestamp": "pc_monotonic_after_camera_read",
             "image_format": "jpeg_bgr",
             "rectified": head_source == "slam",
@@ -289,7 +313,26 @@ def capture_session(
             ).hexdigest()
             counts.update(slam_frames=0, slam_invalid=0)
         intrinsic_path = Path(config["slam"]["intrinsics"])
-        if not fake and intrinsic_path.is_file():
+        if camera_role == "head" and config_camera.get("rotation", 0):
+            metadata["camera"]["intrinsics_status"] = (
+                "rotation differs from native calibration; intrinsics omitted"
+            )
+        preferred = config_camera.get("preferred_device_name")
+        name = config_camera.get("device_name")
+        wrong_intrinsics_camera = (
+            camera_role == "head" and preferred and name and preferred.casefold() not in name.casefold()
+        )
+        if wrong_intrinsics_camera:
+            metadata["camera"]["intrinsics_status"] = (
+                "camera differs from calibration profile; intrinsics omitted"
+            )
+        if (
+            not fake
+            and camera_role == "head"
+            and not config_camera.get("rotation", 0)
+            and not wrong_intrinsics_camera
+            and intrinsic_path.is_file()
+        ):
             try:
                 load_intrinsics(intrinsic_path, [int(config_camera["width"]), int(config_camera["height"])])
             except ValueError:
@@ -344,7 +387,7 @@ def capture_session(
                                 str(k): validate_pose(v).tolist() for k, v in sample.bones.items() if k <= 18
                             }
                             relative_stamp = sample.timestamp - origin
-                            _json_line(
+                            write_json_line(
                                 file,
                                 {
                                     "timestamp_s": relative_stamp,
@@ -367,7 +410,7 @@ def capture_session(
                                     raise ValueError("SLAM map or intrinsics changed; recalibrate")
                                 if not np.isfinite(sample.timestamp) or sample.timestamp <= previous_slam:
                                     continue
-                                _json_line(
+                                write_json_line(
                                     slam_file,
                                     {
                                         "timestamp_s": sample.timestamp - origin,
@@ -404,9 +447,13 @@ def capture_session(
             from .image_stream import HeadFrameClient
 
             camera = HeadFrameClient(image_port)
-        metadata["camera"]["frame_id_source"] = (
-            "bridge_sequence" if hasattr(camera, "last_frame_id") else "recorder_sequence"
-        )
+        metadata["camera"].update(getattr(camera, "metadata", {}))
+        if head_source == "slam" and hasattr(camera, "last_jpeg"):
+            metadata["camera"]["frame_id_source"] = "bridge_sequence"
+        else:
+            metadata["camera"]["frame_id_source"] = (
+                "camera_sequence" if hasattr(camera, "last_frame_id") else "recorder_sequence"
+            )
         if has_accessories:
             from .gripper_capture import AccessoryRecorder
 
@@ -414,13 +461,13 @@ def capture_session(
                 accessories, output, origin, stop, errors, borrowed=accessory_sources
             )
             metadata["accessories"] = accessory_recorder.start()
-            metadata["gripper_recorded"] = True
+            metadata["gripper_recorded"] = any(
+                name.startswith("gripper_") for name in metadata["accessories"]
+            )
         print(
             f"Recording up to {duration:g} s to {output} (head camera + mocopi); press q to finish",
             flush=True,
         )
-        import cv2
-
         start = time.monotonic()
         recording_start_s = start - origin
         usable_end_s = recording_start_s + duration - trim_end_s
@@ -429,22 +476,11 @@ def capture_session(
         if on_started is not None:
             on_started(origin, start)
         previous_camera = -np.inf
-        writer_context = (
-            ThreadPoolExecutor(max_workers=1) if has_accessories or keep_devices else nullcontext()
-        )
-        with (output / "camera.jsonl").open("w", encoding="utf-8") as file, writer_context as writer:
-            pending = deque()
-
-            def save_frame(image, jpeg, row):
-                name = row["file"]
-                if jpeg is not None:
-                    (output / name).write_bytes(jpeg)
-                elif not cv2.imwrite(str(output / name), image, [cv2.IMWRITE_JPEG_QUALITY, 95]):
-                    raise OSError(f"Failed to save camera frame {name}")
-                _json_line(file, row)
-
-            if writer:
-                metadata["camera"]["writer"] = "bounded_background_fifo"
+        width, height = metadata["camera"]["width"], metadata["camera"]["height"]
+        with (
+            (output / "camera.jsonl").open("w", encoding="utf-8") as file,
+            CameraWriter(output, file, camera_role) as writer,
+        ):
             manual_deadline = None
             with nullcontext() if keep_devices else QuitKeyWatcher(manual_stop):
                 while True:
@@ -468,7 +504,7 @@ def capture_session(
                         break
 
                     stamp, image = camera.read()
-                    if image.shape != (int(config_camera["height"]), int(config_camera["width"]), 3):
+                    if image.shape != (height, width, 3):
                         raise ValueError(f"Unexpected camera image shape: {image.shape}")
                     if image.dtype != np.uint8 or not np.isfinite(stamp):
                         raise ValueError("Camera must provide a finite timestamp and uint8 BGR image")
@@ -480,21 +516,21 @@ def capture_session(
                     if source_frame_id is None:
                         raise ValueError("Head camera frame has no source frame id")
                     relative_stamp = stamp - origin
-                    row = {"timestamp_s": relative_stamp, "file": name, "frame_id": source_frame_id}
-                    if writer:
-                        while pending and pending[0].done():
-                            pending.popleft().result()
-                        if len(pending) >= 8:
-                            raise RuntimeError("Head camera JPEG writer fell behind; capture discarded")
-                        pending.append(
-                            writer.submit(save_frame, image.copy() if jpeg is None else None, jpeg, row)
-                        )
-                    else:
-                        save_frame(image, jpeg, row)
+                    row = {
+                        "timestamp_s": relative_stamp,
+                        "file": name,
+                        "frame_id": source_frame_id,
+                        **getattr(camera, "last_metrics", {}),
+                    }
+                    try:
+                        writer.submit(row, image, jpeg)
+                    finally:
+                        metadata["camera"]["writer"] = writer.stats()
+                        if reporter := getattr(camera, "report_writer_stats", None):
+                            reporter(metadata["camera"]["writer"])
                     previous_camera = stamp
                     counts["camera_frames"] += 1
-            for future in pending:
-                future.result()
+        metadata["camera"]["writer"] = writer.stats()
         recording_end_s = time.monotonic() - origin
         metadata["recording_end_s"] = recording_end_s
         metadata["actual_recording_duration_s"] = recording_end_s - recording_start_s
@@ -541,6 +577,12 @@ def capture_session(
         if camera and not keep_devices:
             camera.close()
         metadata.update(counts)
+        if metadata["status"] == "complete":
+            try:
+                _summarize_camera_capture(output, metadata)
+            except (ValueError, OSError) as exc:
+                metadata["status"] = "aborted"
+                errors.append(exc)
         save_metadata()
     if errors:
         raise RuntimeError(str(errors[0]))

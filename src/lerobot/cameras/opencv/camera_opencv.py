@@ -115,6 +115,7 @@ class OpenCVCamera(Camera):
         self.frame_lock: Lock = Lock()
         self.latest_frame: NDArray[Any] | None = None
         self.latest_timestamp: float | None = None
+        self.latest_sequence = 0
         self.new_frame_event: Event = Event()
 
         self.rotation: int | None = get_cv2_rotation(config.rotation)
@@ -482,7 +483,8 @@ class OpenCVCamera(Camera):
                 with self.frame_lock:
                     self.latest_frame = processed_frame
                     self.latest_timestamp = capture_time
-                self.new_frame_event.set()
+                    self.latest_sequence += 1
+                    self.new_frame_event.set()
                 failure_count = 0
 
             except DeviceNotConnectedError:
@@ -520,6 +522,7 @@ class OpenCVCamera(Camera):
         with self.frame_lock:
             self.latest_frame = None
             self.latest_timestamp = None
+            self.latest_sequence = 0
             self.new_frame_event.clear()
 
     def _cleanup_resources(self) -> None:
@@ -583,6 +586,25 @@ class OpenCVCamera(Camera):
             raise RuntimeError(f"Internal error: Event set but no frame available for {self}.")
 
         return frame
+
+    @check_if_not_connected
+    def read_timed(self, after_sequence: int, timeout_s: float = 0.5) -> tuple[float, int, NDArray[Any]]:
+        """Return a fresh frame, its PC capture timestamp and producer sequence atomically."""
+        deadline = time.perf_counter() + timeout_s
+        while True:
+            with self.frame_lock:
+                if (
+                    self.latest_sequence > after_sequence
+                    and self.latest_timestamp is not None
+                    and self.latest_frame is not None
+                ):
+                    return self.latest_timestamp, self.latest_sequence, self.latest_frame
+                self.new_frame_event.clear()
+            if self.thread is None or not self.thread.is_alive():
+                raise RuntimeError(f"{self} read thread has stopped")
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0 or not self.new_frame_event.wait(remaining):
+                raise TimeoutError(f"{self} delivered no new frame within {timeout_s:g} s")
 
     @check_if_not_connected
     def read_latest(self, max_age_ms: int = 500) -> NDArray[Any]:

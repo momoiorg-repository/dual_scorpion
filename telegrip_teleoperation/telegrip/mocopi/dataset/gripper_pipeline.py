@@ -17,7 +17,16 @@ from . import gripper_bundle as bundle
 from .contact_ik import CollisionDistance, ContactIK, contact_details, swept_contact
 from .gripper_calibration import BONES, SIDES, errors, interval, map_gripper
 from .replay import _align_initial_targets
-from .session import POSE_BONES, STATE_NAMES, Session, _read_rows, nearest_index, pose_vectors
+from .session import (
+    POSE_BONES,
+    STATE_NAMES,
+    Session,
+    accessory_stream as _stream,
+    camera_profiles,
+    camera_streams,
+    nearest_index,
+    pose_vectors,
+)
 
 DATASET_SCHEMA = "dual_scorpion.human_gripper.dataset.v1"
 PLAN_SCHEMA = "dual_scorpion.human_gripper.plan.v1"
@@ -76,22 +85,6 @@ def _verify_reference(session, calibration, path, config):
     return metric
 
 
-def _stream(session, name):
-    metadata = session.meta["accessories"][name]
-    path = (session.root / metadata["file"]).resolve()
-    if not path.is_relative_to(session.root):
-        raise ValueError("Accessory stream path is outside its session")
-    samples, stamps = _read_rows(path)
-    if len(samples) != metadata["frames"]:
-        raise ValueError(f"{name} frame count does not match the raw stream")
-    if session.usable_end_s is not None:
-        count = int(np.searchsorted(stamps, session.usable_end_s, side="right"))
-        if not count:
-            raise ValueError(f"{name} has no samples in the usable window")
-        samples, stamps = samples[:count], stamps[:count]
-    return samples, stamps
-
-
 def _camera_at(root, rows, stamps, when, gap):
     index = nearest_index(stamps, when)
     stamp = stamps[index]
@@ -124,12 +117,7 @@ def synchronize(session, calibration, config, *, fps, gap, start=None, end=None,
         if meta["calibration_sha256"] != profile["gripper"]["human_calibration_sha256"]:
             raise ValueError(f"{side} encoder motor calibration changed")
         grippers[side] = _stream(session, name)
-    cameras = {"head": (session.camera, session.camera_times)}
-    cameras.update(
-        (key, _stream(session, key))
-        for key in ("wrist_left", "wrist_right")
-        if key in session.meta["accessories"]
-    )
+    cameras = camera_streams(session)
     start = float(session.camera_times[0] if start is None else start)
     end = float(session.camera_times[-1] if end is None else end)
     if (
@@ -457,10 +445,8 @@ def write_dataset(session, plan, root, repo_id, calibration):
 
 
 def dataset_features(session, plan):
-    cameras = {
-        "head": session.meta["camera"],
-        **{key: session.meta["accessories"][key] for key in plan["frames"][0]["images"] if key != "head"},
-    }
+    profiles = camera_profiles(session)
+    cameras = {key: profiles[key] for key in plan["frames"][0]["images"]}
     features = {
         f"observation.images.{name}": {
             "dtype": "video",
@@ -528,7 +514,7 @@ def append_episode(dataset, session, plan):
 
 
 def episode_manifest(session, plan, repo_id, calibration):
-    _, _, recorded_sides = dataset_features(session, plan)
+    _, cameras, recorded_sides = dataset_features(session, plan)
     return {
         "schema": DATASET_SCHEMA,
         "repo_id": repo_id,
@@ -536,6 +522,7 @@ def episode_manifest(session, plan, repo_id, calibration):
         "robot": calibration["robot"],
         **({"model_provenance": plan["model_provenance"]} if "model_provenance" in plan else {}),
         "capture_source": session.meta["source"],
+        "cameras": cameras,
         "raw_mocopi_sha256": bundle.digest(session.root / "mocopi.jsonl"),
         "state_semantics": "synthetic MuJoCo kinematics in CAD degrees, no physical robot feedback",
         "action_semantics": "next-frame CAD joint targets in degrees, apply verified motor mapping before execution",
@@ -815,7 +802,7 @@ def verify_dataset(root, *, config=None):
     camera_keys = [key for key in dataset.features if key.startswith("observation.images.")]
     for index in {0, len(actions) - 1}:
         frame = dataset[index]
-        if any(frame[key].shape[0] != 3 for key in camera_keys):
+        if any(tuple(frame[key].shape) != tuple(dataset.features[key]["shape"]) for key in camera_keys):
             raise ValueError("Dataset video is unreadable")
     return {
         "schema": DATASET_SCHEMA,

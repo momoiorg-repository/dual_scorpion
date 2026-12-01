@@ -1,7 +1,6 @@
 """C270/UVC adapter around LeRobot's existing OpenCV camera abstraction."""
 
 import hashlib
-import json
 import subprocess
 import time
 from pathlib import Path
@@ -36,50 +35,87 @@ def camera_list():
     return found
 
 
+def output_camera_size(config):
+    from lerobot.cameras.utils import clockwise_camera_rotation, rotated_camera_dimensions
+
+    return rotated_camera_dimensions(
+        config["width"], config["height"], clockwise_camera_rotation(config.get("rotation", 0))
+    )
+
+
+def camera_metadata(config):
+    width, height = output_camera_size(config)
+    return {
+        "device": str(config["device"]),
+        "name": config.get("name"),
+        "device_name": config.get("device_name"),
+        "physical_id": config.get("physical_id"),
+        "native_width": config["width"],
+        "native_height": config["height"],
+        "width": width,
+        "height": height,
+        "rotation": config.get("rotation", 0),
+        "nominal_fps": config["fps"],
+        "fourcc": config.get("fourcc"),
+    }
+
+
 class UvcCamera:
-    def __init__(self, config):
+    def __init__(self, config, *, require_format=True):
+        import cv2
+
         from lerobot.cameras.opencv.camera_opencv import OpenCVCamera
         from lerobot.cameras.opencv.configuration_opencv import ColorMode, OpenCVCameraConfig
+        from lerobot.cameras.utils import clockwise_camera_rotation
 
         device = config["device"]
+        width, height = output_camera_size(config)
         self.camera = OpenCVCamera(
             OpenCVCameraConfig(
                 index_or_path=Path(device) if isinstance(device, str) else device,
-                width=config["width"],
-                height=config["height"],
+                width=width,
+                height=height,
                 fps=config["fps"],
                 fourcc=config.get("fourcc"),
+                rotation=clockwise_camera_rotation(config.get("rotation", 0)),
                 color_mode=ColorMode.BGR,
             )
         )
+        self.last_frame_id = 0
+        self.last_metrics = {}
+        self._clock_offset = time.monotonic() - time.perf_counter()
+        self._last_signature = None
         try:
-            self.camera.connect()
+            self.camera.connect(warmup=False)
+            driver = self.camera.videocapture
+            fourcc = int(driver.get(cv2.CAP_PROP_FOURCC))
+            actual = "".join(chr((fourcc >> (8 * idx)) & 0xFF) for idx in range(4)) if fourcc else None
+            self.metadata = {
+                **camera_metadata(config),
+                "actual_fourcc": actual,
+                "driver_fps": driver.get(cv2.CAP_PROP_FPS),
+                "actual_native_width": int(driver.get(cv2.CAP_PROP_FRAME_WIDTH)),
+                "actual_native_height": int(driver.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+                "timestamp": "pc_monotonic_after_opencv_capture_and_rotation",
+            }
+            if require_format and config.get("fourcc") and actual != config["fourcc"]:
+                raise ValueError(f"Requested FOURCC {config['fourcc']} but negotiated {actual}")
         except Exception as exc:
-            if self.camera.is_connected:
-                self.camera.disconnect()
-            available = camera_list()
-            requested = f"/dev/video{device}" if isinstance(device, int) else str(Path(device).resolve())
-            selected = next((item for item in available if str(item["id"]) == requested), {})
-            alternatives = [
-                item["id"]
-                for item in available
-                if selected.get("name") and item.get("name") == selected["name"] and "error" not in item
-            ]
-            hint = ""
-            if alternatives:
-                hint = (
-                    f"\n同じカメラの映像取得用デバイス: {', '.join(map(str, alternatives))}"
-                    f"\n--camera {alternatives[0]} を指定してください。"
-                )
-            raise RuntimeError(
-                f"Cannot open {device}: {exc}{hint}\nAvailable cameras:\n" + json.dumps(available, indent=2)
-            ) from exc
+            self.close()
+            raise RuntimeError(f"Cannot open {device}: {exc}") from exc
 
     def read(self):
-        # Software acquisition timestamp, not exposure timestamp; latency must
-        # be measured on the actual C270. Streams run on the same PC clock.
-        image = self.camera.read()
-        return time.monotonic(), image
+        started = time.monotonic()
+        stamp, sequence, image = self.camera.read_timed(self.last_frame_id)
+        signature = hashlib.blake2s(image[::16, ::16].tobytes(), digest_size=8).digest()
+        self.last_metrics = {
+            "read_duration_s": time.monotonic() - started,
+            "skipped_frames": max(0, sequence - self.last_frame_id - 1) if self.last_frame_id else 0,
+            "sampled_content_repeat": signature == self._last_signature,
+        }
+        self.last_frame_id = sequence
+        self._last_signature = signature
+        return stamp + self._clock_offset, image
 
     def close(self):
         if self.camera.is_connected:

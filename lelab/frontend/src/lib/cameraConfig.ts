@@ -175,3 +175,12 @@ export function recordingCameraWindows(
   }
   return best;
 }
+
+export type ManagedCameraRole = "head" | "wrist_left" | "wrist_right";
+export interface ManagedCamera extends Pick<CameraRequest, "width" | "height" | "rotation"> {
+  device: string | number;
+  name: string;
+  enabled: boolean;
+  fps: number;
+  fourcc: string;
+}

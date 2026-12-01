@@ -410,3 +410,5 @@ Apache License 2.0 (see `LICENSE`). Use the assets freely within the terms, and 
 ### LeLab から連続収録する
 
 `lelab` の **Recording → Mocopi, HumanGripper or MuJoCo recording** で収録方式を選びます。100エピソードの設定、基準点検証、撮り直しと再開、単一 LeRobot Dataset への変換、動画・16チャンネルのレビューは [LeLab 収録ガイド](docs/lelab_human_gripper_recording.md) を参照してください。
+
+Mocopi と HumanGripper の **Physical cameras** では Head と左右 Wrist のカメラを個別に設定し、収録前の3台同時テストで実効FPSと同期を確認できます。[カメラ設定と同期品質の見方](docs/lelab_human_gripper_recording.md#物理カメラの設定と同時テスト)

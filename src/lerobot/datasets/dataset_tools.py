@@ -52,6 +52,7 @@ from lerobot.utils.constants import ACTION, HF_LEROBOT_HOME, OBS_IMAGE, OBS_STAT
 from lerobot.utils.utils import flatten_dict
 
 from .aggregate import aggregate_datasets
+from .camera_profiles import compatible_camera_capture, dataset_camera_capture, save_camera_capture
 from .compute_stats import (
     aggregate_stats,
     compute_episode_stats,
@@ -173,6 +174,7 @@ def delete_episodes(
         tolerance_s=dataset.tolerance_s,
     )
 
+    save_camera_capture(output_dir, dataset_camera_capture(dataset.root))
     logger.info(f"Created new dataset with {len(episodes_to_keep)} episodes")
     return new_dataset
 
@@ -306,6 +308,7 @@ def merge_datasets(
 
     repo_ids = [ds.repo_id for ds in datasets]
     roots = [ds.root for ds in datasets]
+    camera_profile = compatible_camera_capture(roots)
 
     aggregate_datasets(
         repo_ids=repo_ids,
@@ -315,6 +318,8 @@ def merge_datasets(
         concatenate_videos=concatenate_videos,
         concatenate_data=concatenate_data,
     )
+
+    save_camera_capture(output_dir, camera_profile)
 
     merged_dataset = LeRobotDataset(
         repo_id=output_repo_id,

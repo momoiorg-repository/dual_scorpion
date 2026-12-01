@@ -10,10 +10,17 @@ mocopi:
 camera:
   # UVC device path or integer index; --camera overrides capture/doctor/ROS bridge.
   device: /dev/video2
+  # LeLab prefers a unique match before using the configured device index.
+  preferred_device_name: C270
+  name: Head camera
+  rotation: 0
   width: 640
   height: 480
   fps: 30
   fourcc: MJPG
+wrist_cameras:
+  left: {device: "", name: Left wrist camera, enabled: false, width: 640, height: 480, fps: 30, fourcc: MJPG, rotation: 0}
+  right: {device: "", name: Right wrist camera, enabled: false, width: 640, height: 480, fps: 30, fourcc: MJPG, rotation: 0}
 slam:
   pose_port: 12352
   topic: /run_slam/camera_pose

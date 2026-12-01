@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lerobot.utils.constants import HF_LEROBOT_HOME
 
+from .camera_config import PhysicalCameraSettings
 from .utils.devices import follower_lock
 
 router = APIRouter(prefix="/mocopi-recording")
@@ -34,15 +35,6 @@ _jobs = {}
 _replay_preflights = {}
 _lock = threading.RLock()
 source_factory = None  # Offline tests inject fake camera, Mocopi and encoder sources.
-
-
-class CameraSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    device: str | int
-    width: int = Field(640, ge=16, le=4096, multiple_of=2)
-    height: int = Field(480, ge=16, le=2160, multiple_of=2)
-    fps: int = Field(30, ge=1, le=60)
-    fourcc: str = Field("MJPG", min_length=4, max_length=4)
 
 
 class GripperDevice(BaseModel):
@@ -81,9 +73,17 @@ class StartRequest(BaseModel):
     port: int = Field(12351, ge=1024, le=65535)
     source_ip: str | None = None
     tracking_mode: Literal["standard", "upper_body"] = "upper_body"
-    camera: CameraSettings
+    camera: PhysicalCameraSettings
     grippers: dict[Literal["left", "right"], GripperDevice] = Field(default_factory=dict)
-    wrist_cameras: dict[Literal["left", "right"], CameraSettings] = Field(default_factory=dict)
+    wrist_cameras: dict[Literal["left", "right"], PhysicalCameraSettings] = Field(default_factory=dict)
+
+
+class CameraTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cameras: dict[Literal["head", "wrist_left", "wrist_right"], PhysicalCameraSettings]
+    seconds: int = Field(8, ge=5, le=30)
+    dataset_fps: int = Field(30, ge=1, le=60)
+    fake: bool = False
 
 
 class CalibrationJob(BaseModel):
@@ -196,7 +196,9 @@ def _manager(id):
 
 
 def active():
-    return any(item.worker and item.worker.is_alive() for item in tuple(_registry.values()))
+    return any(item.worker and item.worker.is_alive() for item in tuple(_registry.values())) or any(
+        job.get("kind") == "camera-test" and job["status"] == "running" for job in tuple(_jobs.values())
+    )
 
 
 def _ensure_idle():
@@ -285,6 +287,45 @@ def calibration(path: str):
         raise _api_error(exc) from exc
 
 
+@router.get("/cameras/devices")
+def camera_devices():
+    from telegrip.mocopi.config import load_config
+
+    from lerobot.cameras.v4l2 import list_cameras
+
+    cfg = load_config(WORKSPACE / "config/mocopi/tracking.yaml")
+    return {
+        "devices": list_cameras(include_unavailable=True),
+        "defaults": {
+            "head": cfg["camera"],
+            **{f"wrist_{side}": spec for side, spec in cfg.get("wrist_cameras", {}).items()},
+        },
+    }
+
+
+@router.post("/cameras/test")
+def camera_test(request: CameraTestRequest):
+    from telegrip.mocopi.dataset.camera_probe import run_camera_test
+
+    from lerobot.cameras.v4l2 import resolve_camera_set
+
+    def run(root):
+        def publish(data):
+            _jobs[root.name] = {"status": "running", "kind": "camera-test", "preview": data}
+
+        return run_camera_test(
+            cameras, request.seconds, request.dataset_fps, fake=request.fake, publish=publish
+        )
+
+    try:
+        with follower_lock, _lock:
+            _ensure_idle()
+            cameras = resolve_camera_set(request.model_dump()["cameras"], fake=request.fake)
+            return _job(run, kind="camera-test")
+    except (OSError, ValueError) as exc:
+        raise _api_error(exc) from exc
+
+
 @router.post("/start")
 def start(request: StartRequest):
     from telegrip.mocopi.dataset.recording import EpisodeRecorder, RecordingSettings
@@ -298,20 +339,26 @@ def start(request: StartRequest):
             root = STATE_DIR / id
             model = request.model_dump()
             cam = model.pop("camera")
+            grippers, wrist_cameras = model.pop("grippers"), model.pop("wrist_cameras")
             if request.mode == "mujoco":
                 model.update(reference_id="virtual", fake=False)
-            elif not request.fake:
-                cam["device"] = _device(cam["device"], "camera")
+                wrist_cameras = {}
+            else:
+                from lerobot.cameras.v4l2 import resolve_camera_set
+
+                selected = resolve_camera_set(
+                    {"head": cam, **{f"wrist_{side}": spec for side, spec in wrist_cameras.items()}},
+                    fake=request.fake,
+                )
+                cam = selected.pop("head", cam)
+                wrist_cameras = {role.removeprefix("wrist_"): spec for role, spec in selected.items()}
             options = {
                 "mocopi": {key: model.pop(key) for key in ("host", "port", "source_ip", "tracking_mode")},
                 "camera": cam,
             }
-            grippers, wrist_cameras = model.pop("grippers"), model.pop("wrist_cameras")
             for values in grippers.values():
                 values["port"] = _device(values["port"], "serial")
                 values["motor_calibration"] = _path(values["motor_calibration"])
-            for values in wrist_cameras.values():
-                values["device"] = _device(values["device"], "camera")
             root.mkdir(parents=True, exist_ok=False)
             accessory_path = root / "devices-accessory.json"
             if grippers or wrist_cameras:

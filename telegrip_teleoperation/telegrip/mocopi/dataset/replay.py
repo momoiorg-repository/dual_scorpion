@@ -143,6 +143,7 @@ def replay_sim(
         raise ValueError("Unsupported mocopi dataset schema")
     content_hash = dataset_fingerprint(root)
     dataset = LeRobotDataset(manifest["repo_id"], root=root, video_backend="pyav")
+    primary_image = "observation.images." + manifest.get("camera_role", "head")
     if not 0 <= episode < dataset.num_episodes:
         raise ValueError(f"Episode must be between 0 and {dataset.num_episodes - 1}")
     episode_meta = dataset.meta.episodes[episode]
@@ -342,7 +343,7 @@ def replay_sim(
                 frame["arms"][side] = arm_entry
             plan["frames"].append(frame)
             if camera_window:
-                image = dataset[index]["observation.images.head"].permute(1, 2, 0).numpy()
+                image = dataset[index][primary_image].permute(1, 2, 0).numpy()
                 if not camera_window.show(image):
                     plan["failures"].append({"frame": index - start, "reason": "user stopped playback"})
                     break

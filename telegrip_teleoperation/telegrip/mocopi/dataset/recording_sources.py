@@ -1,6 +1,5 @@
 """Keep input devices open for a whole session and isolate preview from raw acquisition."""
 
-import base64
 import time
 from collections import defaultdict, deque
 from contextlib import ExitStack
@@ -10,11 +9,14 @@ from threading import Event, Lock, Thread
 import numpy as np
 import yaml
 
+from lerobot.cameras.v4l2 import resolve_camera_set
+
 from ..camera import UvcCamera
 from ..full_mujoco import SUFFIX, FullMujocoSimulation
 from ..receiver import MocopiReceiver
 from ..runtime import TrackingGate
 from . import gripper_bundle as bundle
+from .camera_probe import preview_jpeg
 from .capture import FakeCamera, FakeMocopi, capture_session
 from .contact_ik import contact_details, set_angles
 from .gripper_calibration import map_gripper
@@ -24,6 +26,13 @@ from .gripper_capture import GripperEncoder
 class _Read:
     def __init__(self, owner, name, device):
         self.owner, self.name, self.device = owner, name, device
+
+    def __getattr__(self, name):
+        return getattr(self.device, name)
+
+    def report_writer_stats(self, stats):
+        with self.owner.lock:
+            self.owner.writer_metrics[self.name] = stats
 
     def read(self):
         stamp, data = self.device.read()
@@ -79,6 +88,8 @@ class RecordingSources:
         self.latest = {}
         self.samples = defaultdict(lambda: deque(maxlen=120))
         self.accessories = {}
+        self.cameras = {}
+        self.writer_metrics = {}
         self.last_idle = 0.0
         self.preview = None
 
@@ -89,13 +100,22 @@ class RecordingSources:
     def __enter__(self):
         try:
             config, s = self.config, self.settings
-            self.head = _Read(
-                self,
-                "head",
-                self._resource(
-                    FakeCamera({**config["camera"], "fps": s.fps}) if s.fake else UvcCamera(config["camera"])
-                ),
+            path = Path(s.accessories).resolve() if s.accessories else None
+            options = yaml.safe_load(path.read_text()) if path else {}
+            wrists = options.get("wrist_cameras", config.get("wrist_cameras", {}))
+            if not set(wrists) <= set(SUFFIX):
+                raise ValueError("Wrist camera side must be left or right")
+            cameras = resolve_camera_set(
+                {"head": config["camera"], **{f"wrist_{side}": spec for side, spec in wrists.items()}},
+                fake=s.fake,
             )
+            self.primary_role = next(iter(cameras))
+            self.capture_config = {**config, "camera": cameras[self.primary_role]}
+            for key, spec in cameras.items():
+                source = self._resource(FakeCamera(spec) if s.fake else UvcCamera(spec))
+                self.cameras[key] = _Read(self, key, source)
+                if key != self.primary_role:
+                    self.accessories[key] = (self.cameras[key], 0, dict(source.metadata))
             mc = config["mocopi"]
             device = (
                 FakeMocopi(s.fps * 2)
@@ -108,8 +128,6 @@ class RecordingSources:
                     raise ValueError(
                         "HumanGripper Fake capture uses injected calibrated sources in the offline tests"
                     )
-                path = Path(s.accessories).resolve()
-                options = yaml.safe_load(path.read_text())
                 active = (s.side,) if s.side else ("left", "right")
                 ports = [Path(options["grippers"][side]["port"]).resolve() for side in active]
                 if len(set(ports)) != len(ports):
@@ -133,16 +151,6 @@ class RecordingSources:
                             "calibration_sha256": source.calibration_sha256,
                             "timestamp": "pc_monotonic_read_midpoint",
                         },
-                    )
-                for side, spec in options.get("wrist_cameras", {}).items():
-                    if side not in SUFFIX:
-                        raise ValueError("Wrist camera side must be left or right")
-                    key = f"wrist_{side}"
-                    source = self._resource(UvcCamera(spec))
-                    self.accessories[key] = (
-                        _Read(self, key, source),
-                        0,
-                        {k: spec[k] for k in ("height", "width", "fps")},
                     )
             self.preview = Thread(target=self._run_preview, name="recording-preview", daemon=True)
             self.preview.start()
@@ -182,6 +190,11 @@ class RecordingSources:
                     invalid=self.receiver.bad_packets,
                     epoch=sample[1].stream_epoch,
                 )
+            for name, camera in self.cameras.items():
+                result.setdefault(name, {"hz": 0, "age_s": 0})
+                result[name].update(
+                    camera.metadata, **camera.last_metrics, writer=self.writer_metrics.get(name)
+                )
             for name, (_, data) in self.latest.items():
                 if name.startswith("gripper_"):
                     result[name].update(data)
@@ -200,7 +213,7 @@ class RecordingSources:
         self.receiver.poll()
         if time.monotonic() - self.last_idle >= 0.15:
             self.last_idle = time.monotonic()
-            self.head.read()
+            self.cameras[self.primary_role].read()
             for read, _, _ in self.accessories.values():
                 read.read()
 
@@ -208,13 +221,14 @@ class RecordingSources:
         self.receiver.poll()
         s = self.settings
         return capture_session(
-            self.config,
+            self.capture_config,
             raw,
             s.episode_time_s + (s.reference_time_s if s.reference_points else 0),
             s.task,
             fake=s.fake,
             receiver=self.receiver,
-            camera=self.head,
+            camera=self.cameras[self.primary_role],
+            camera_role=self.primary_role,
             reference_id=s.reference_id,
             manual_stop=stop,
             keep_devices=True,
@@ -223,7 +237,6 @@ class RecordingSources:
         )
 
     def _run_preview(self):
-        import cv2
 
         sim = None
         error = None
@@ -250,10 +263,7 @@ class RecordingSources:
                 for name, (_, data) in latest.items():
                     if name not in ("head", "wrist_left", "wrist_right"):
                         continue
-                    _, image = cv2.imencode(
-                        ".jpg", cv2.resize(data, (320, 240)), [cv2.IMWRITE_JPEG_QUALITY, 72]
-                    )
-                    preview["images"][name] = base64.b64encode(image).decode()
+                    preview["images"][name] = preview_jpeg(data)
                 if sim and "mocopi" in latest:
                     try:
                         if self.calibration:

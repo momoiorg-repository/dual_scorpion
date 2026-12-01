@@ -157,7 +157,10 @@ def verify_dataset(dataset_path, sample_frames=8, *, config=None):
         len(manifest.get("episodes", [])) == dataset.num_episodes,
         f"{dataset.num_episodes} episodes",
     )
-    check("features_contain_head_image", "observation.images.head" in features)
+    camera_role = manifest.get("camera_role", "head")
+    primary_image = f"observation.images.{camera_role}"
+    image_keys = [key for key in features if key.startswith("observation.images.")]
+    check("features_contain_primary_image", primary_image in features)
     check(
         "state_shape_matches_schema",
         tuple(features.get("observation.state", {}).get("shape", ())) == (expected["state"],),
@@ -212,7 +215,7 @@ def verify_dataset(dataset_path, sample_frames=8, *, config=None):
             (start + position, start + position + 1)
             for position in _sample_positions(span - 1, sample_frames)
         )
-    image_shape = tuple(features["observation.images.head"]["shape"])
+    image_shape = tuple(features[primary_image]["shape"])
     mismatches, image_shapes, grid_error = 0.0, set(), 0.0
     robot_error_mismatch = robot_status_invalid = robot_collision_nonzero = 0
     for index in sampled:
@@ -262,7 +265,10 @@ def verify_dataset(dataset_path, sample_frames=8, *, config=None):
             collision = np.asarray(row["observation.robot.collision"], dtype=float)
             if collision.shape != (2,) or collision[0] != 0:
                 robot_collision_nonzero += 1
-        image = row["observation.images.head"]
+        for key in image_keys:
+            decoded = row[key]
+            check(f"camera_shape_{key}_{index}", tuple(decoded.shape) == tuple(features[key]["shape"]))
+        image = row[primary_image]
         image_shapes.add(tuple(image.shape))
         grid_error = max(
             grid_error,

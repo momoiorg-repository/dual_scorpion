@@ -62,6 +62,9 @@ class Session:
         if trim_end_s < 0 or (trim_end_s > 0 and not np.isfinite(usable_end_s)):
             raise ValueError("Invalid end-trim metadata")
         self.usable_end_s = usable_end_s
+        self.camera_role = self.meta.get("camera_role", "head")
+        if self.camera_role not in ("head", "wrist_left", "wrist_right"):
+            raise ValueError("Invalid primary camera role")
         self.intrinsics = None
         if self.meta["camera"].get("intrinsics_sha256"):
             intrinsic_path = self.root / "intrinsics.yaml"
@@ -87,7 +90,7 @@ class Session:
             image = (self.root / row["file"]).resolve()
             if not image.is_relative_to(self.root / "images") or not image.is_file():
                 raise ValueError(f"Missing or invalid image path in {self.root}")
-        if self.meta["camera"].get("frame_id_source") == "bridge_sequence":
+        if self.meta["camera"].get("frame_id_source") in ("bridge_sequence", "camera_sequence"):
             frame_ids = [row["frame_id"] for row in self.camera]
             if any(not isinstance(value, int) or value < 0 for value in frame_ids) or np.any(
                 np.diff(frame_ids) <= 0
@@ -128,11 +131,63 @@ def nearest_index(stamps, value):
     return index - 1 if value - stamps[index - 1] <= stamps[index] - value else index
 
 
-def aligned_segments(session, fps, max_sync_s):
+def camera_grid_start(stamps, not_before):
+    """Anchor a target grid to the first primary-camera frame in the usable interval."""
+    index = int(np.searchsorted(stamps, not_before, side="left"))
+    if index == len(stamps):
+        raise ValueError("No primary camera frame after the task start")
+    return float(stamps[index])
+
+
+def accessory_stream(session, name):
+    metadata = session.meta["accessories"][name]
+    path = (session.root / metadata["file"]).resolve()
+    if not path.is_relative_to(session.root):
+        raise ValueError("Accessory stream path is outside its session")
+    rows, stamps = _read_rows(path)
+    if len(rows) != metadata["frames"]:
+        raise ValueError(f"{name} frame count does not match the raw stream")
+    if session.usable_end_s is not None:
+        count = int(np.searchsorted(stamps, session.usable_end_s, side="right"))
+        if not count:
+            raise ValueError(f"{name} has no samples in the usable window")
+        rows, stamps = rows[:count], stamps[:count]
+    return rows, stamps
+
+
+def camera_profiles(session):
+    return {
+        session.camera_role: session.meta["camera"],
+        **{
+            key: value
+            for key, value in session.meta.get("accessories", {}).items()
+            if key.startswith("wrist_")
+        },
+    }
+
+
+def camera_streams(session):
+    return {
+        name: (session.camera, session.camera_times)
+        if name == session.camera_role
+        else accessory_stream(session, name)
+        for name in camera_profiles(session)
+    }
+
+
+def aligned_segments(session, fps, max_sync_s, *, start_s=None, end_s=None):
     """Fixed-rate samples, split at gaps rather than silently compressing time."""
     if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(max_sync_s) or max_sync_s <= 0:
         raise ValueError("fps must be 1..120 and max_sync_s must be positive")
-    start, end = session.camera_times[0], session.camera_times[-1]
+    start = session.camera_times[0] if start_s is None else start_s
+    end = session.camera_times[-1] if end_s is None else end_s
+    if not session.camera_times[0] <= start <= end <= session.camera_times[-1]:
+        raise ValueError("Camera alignment window exceeds the primary camera stream")
+    accessories = {
+        key: accessory_stream(session, key)[1]
+        for key in getattr(session, "meta", {}).get("accessories", {})
+        if key.startswith("wrist_")
+    }
     count = int(np.floor((end - start) * fps + 1e-9)) + 1
     segments, current, rejected = [], [], 0
     alignment_checked = False
@@ -143,6 +198,11 @@ def aligned_segments(session, fps, max_sync_s):
         camera_t, mocopi_t = session.camera_times[ci], session.motion_times[mi]
         aligned = max(abs(camera_t - grid), abs(mocopi_t - grid), abs(camera_t - mocopi_t)) <= max_sync_s
         item = {"grid_s": float(grid), "camera": ci, "motion": mi}
+        if accessories:
+            item["wrist"] = {name: nearest_index(stamps, grid) for name, stamps in accessories.items()}
+            aligned = aligned and all(
+                abs(accessories[name][index] - grid) <= max_sync_s for name, index in item["wrist"].items()
+            )
         if getattr(session, "slam", None) is not None:
             si = nearest_index(session.slam_times, grid)
             slam_t = session.slam_times[si]

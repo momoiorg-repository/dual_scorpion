@@ -9,7 +9,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { NumberInput } from "@/components/ui/number-input";
 import { Camera, Plus, X, RefreshCw, ChevronRight } from "lucide-react";
 import {
   Collapsible,
@@ -21,6 +20,7 @@ import { useAvailableCameras } from "@/hooks/useAvailableCameras";
 import { useCameraReference } from "@/hooks/useCameraReference";
 import BrowserCameraPreview from "@/components/control/BrowserCameraPreview";
 import CameraRotationSelect from "@/components/control/CameraRotationSelect";
+import CameraCaptureFields from "@/components/recording/CameraCaptureFields";
 import CameraReferenceControls from "@/components/recording/CameraReferenceControls";
 import {
   CameraConfig,
@@ -34,9 +34,7 @@ export type { CameraConfig } from "@/lib/cameraConfig";
 // Sentinels distinguish "leave unset" (auto-detect / platform default) from an
 // explicit choice. Radix Select disallows an empty-string value, so we map these
 // to `undefined` on the CameraConfig.
-const FOURCC_AUTO = "__auto__";
 const BACKEND_DEFAULT = "__default__";
-const FOURCC_OPTIONS = ["MJPG", "YUYV", "I420", "NV12", "H264", "MP4V"];
 // Mirrors lerobot's Cv2Backends enum names.
 const BACKEND_OPTIONS = [
   "ANY",
@@ -422,72 +420,7 @@ const CameraPreview: React.FC<CameraPreviewProps> = ({
           </CollapsibleTrigger>
           <CollapsibleContent className="pt-2 space-y-2">
             <div className="grid grid-cols-1 gap-2 text-xs text-gray-400">
-              <div className="flex items-center gap-2">
-                <span className="w-16">Capture:</span>
-                <div className="flex items-center gap-1">
-                  <NumberInput
-                    value={camera.width}
-                    onChange={(v) => {
-                      if (v !== undefined) onUpdate({ width: v });
-                    }}
-                    className="bg-gray-800 border-gray-700 text-white text-xs h-6 px-2 w-16"
-                    min="320"
-                    max="1920"
-                  />
-                  <span className="flex items-center">×</span>
-                  <NumberInput
-                    value={camera.height}
-                    onChange={(v) => {
-                      if (v !== undefined) onUpdate({ height: v });
-                    }}
-                    className="bg-gray-800 border-gray-700 text-white text-xs h-6 px-2 w-16"
-                    min="240"
-                    max="1080"
-                  />
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-16">FPS:</span>
-                <NumberInput
-                  value={camera.fps ?? 30}
-                  onChange={(v) => {
-                    if (v !== undefined) onUpdate({ fps: v });
-                  }}
-                  className="bg-gray-800 border-gray-700 text-white text-xs h-6 px-2 w-16"
-                  min="10"
-                  max="60"
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-16">FOURCC:</span>
-                <Select
-                  value={camera.fourcc ?? FOURCC_AUTO}
-                  onValueChange={(v) =>
-                    onUpdate({ fourcc: v === FOURCC_AUTO ? undefined : v })
-                  }
-                >
-                  <SelectTrigger className="bg-gray-800 border-gray-700 text-white text-xs h-6 px-2 w-28">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-gray-800 border-gray-700">
-                    <SelectItem
-                      value={FOURCC_AUTO}
-                      className="text-white hover:bg-gray-700 text-xs"
-                    >
-                      Auto
-                    </SelectItem>
-                    {FOURCC_OPTIONS.map((code) => (
-                      <SelectItem
-                        key={code}
-                        value={code}
-                        className="text-white hover:bg-gray-700 text-xs"
-                      >
-                        {code}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <CameraCaptureFields camera={camera} onChange={onUpdate} allowAuto showRotation={false} />
               <div className="flex items-center gap-2">
                 <span className="w-16">Backend:</span>
                 <Select

@@ -16,6 +16,10 @@
 
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from lerobot.cameras.utils import clockwise_camera_rotation, rotated_camera_dimensions
+
 
 def validate_camera_rotations(cameras: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Reject invalid OpenCV rotations without changing the API payload."""
@@ -23,8 +27,10 @@ def validate_camera_rotations(cameras: dict[str, dict[str, Any]]) -> dict[str, d
         if config.get("type", "opencv") != "opencv":
             continue
         rotation = config.get("rotation", 0)
-        if type(rotation) is not int or rotation not in (0, 90, 180, 270):
-            raise ValueError(f"Camera '{name}' rotation must be an integer: 0, 90, 180, or 270.")
+        try:
+            clockwise_camera_rotation(rotation)
+        except ValueError as exc:
+            raise ValueError(f"Camera '{name}' {exc}.") from exc
     return cameras
 
 
@@ -39,10 +45,32 @@ def lerobot_camera_settings(config: dict[str, Any]) -> dict[str, Any]:
     if config.get("type", "opencv") != "opencv":
         return settings
 
-    rotation = config.get("rotation", 0)
-    if rotation in (90, 270):
-        settings["width"], settings["height"] = config.get("height"), config.get("width")
+    rotation = clockwise_camera_rotation(config.get("rotation", 0))
+    if rotation.value in (90, -90):
+        settings["width"], settings["height"] = rotated_camera_dimensions(
+            config.get("width"), config.get("height"), rotation
+        )
     # Preserve omission for legacy CLI payloads. LeRobot defaults to no rotation.
     if "rotation" in config:
-        settings["rotation"] = -90 if rotation == 270 else rotation
+        settings["rotation"] = rotation.value
     return settings
+
+
+class PhysicalCameraSettings(BaseModel):
+    """Native capture mode shared by timed camera tests and Mocopi recordings."""
+
+    model_config = ConfigDict(extra="forbid")
+    device: str | int = ""
+    name: str = ""
+    enabled: bool = True
+    width: int = Field(640, ge=16, le=4096, multiple_of=2)
+    height: int = Field(480, ge=16, le=2160, multiple_of=2)
+    fps: int = Field(30, ge=1, le=60)
+    fourcc: str = Field("MJPG", min_length=4, max_length=4)
+    rotation: int = 0
+
+    @field_validator("rotation", mode="before")
+    @classmethod
+    def valid_rotation(cls, value):
+        clockwise_camera_rotation(value)
+        return value

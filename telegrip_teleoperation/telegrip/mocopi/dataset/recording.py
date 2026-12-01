@@ -16,7 +16,7 @@ from . import episode_batch, gripper_bundle as bundle, gripper_pipeline as pipel
 from .capture import set_usable_end
 from .convert import convert_sessions
 from .gripper_quality import sync_report
-from .session import Session, aligned_segments
+from .session import Session, aligned_segments, camera_grid_start
 
 
 @dataclass
@@ -373,7 +373,7 @@ class EpisodeRecorder:
             set_usable_end(session.root, session.meta, end_s=cutoff, trim_end_s=settings.trim_end_s)
             session = Session(row["raw"])
             row.update(trim_end_s=settings.trim_end_s, archived_end_s=archived_end_s)
-        start = max(float(session.camera_times[0]), self.task_start)
+        start = camera_grid_start(session.camera_times, self.task_start)
         # Fit the grid to the common end of all streams; interpolation still rejects interior gaps.
         stream_ends = [session.camera_times[-1], session.motion_times[-1]]
         stream_ends.extend(
@@ -404,7 +404,7 @@ class EpisodeRecorder:
         if not quality["passes"]:
             raise ValueError("Synchronization failed. Inspect camera cadence, pose gaps and encoder latency.")
         if not self.calibration:
-            segments, _ = aligned_segments(session, settings.fps, 0.06)
+            segments, _ = aligned_segments(session, settings.fps, 0.06, start_s=start, end_s=end)
             if len([segment for segment in segments if len(segment) >= 2]) != 1:
                 raise ValueError("Mocopi capture did not form one contiguous episode")
 
@@ -498,6 +498,7 @@ class EpisodeRecorder:
                         self.settings.repo_id,
                         fps=self.settings.fps,
                         max_sync_s=0.06,
+                        windows=[(r["start_s"], r["end_s"]) for r in rows],
                     )
                     episode_batch._publish(root, staged, previous)
                 finally:

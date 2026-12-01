@@ -1330,28 +1330,10 @@ def _windows_cameras() -> list[dict[str, Any]]:
         return [{"index": i, "name": name, "available": True} for i, name in enumerate(names)]
 
 
-def _v4l2_camera_name(index: int) -> str | None:
-    """Real camera name for /dev/video{index} from sysfs (Linux, no deps)."""
-    try:
-        with open(f"/sys/class/video4linux/video{index}/name", encoding="utf-8") as f:
-            return f.read().strip() or None
-    except OSError:
-        return None
-
-
 def _linux_cameras() -> list[dict[str, Any]]:
-    """Enumerate Linux cameras, naming each from sysfs (no extra deps)."""
-    import cv2
+    from lerobot.cameras.v4l2 import list_cameras
 
-    cameras: list[dict[str, Any]] = []
-    for i in range(10):
-        cap = cv2.VideoCapture(i, cv2.CAP_V4L2)
-        opened = cap.isOpened()
-        cap.release()
-        if not opened:
-            continue
-        cameras.append({"index": i, "name": _v4l2_camera_name(i) or f"Camera {i}", "available": True})
-    return cameras
+    return list_cameras(with_modes=False)
 
 
 @app.get("/available-cameras")

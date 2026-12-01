@@ -22,6 +22,21 @@ from .camera import Camera
 from .configs import CameraConfig, Cv2Rotation
 
 
+def clockwise_camera_rotation(value: int) -> Cv2Rotation:
+    """Convert a clockwise 0–360 degree UI setting to the native enum."""
+    if type(value) is not int or value not in (0, 90, 180, 270):
+        raise ValueError("rotation must be an integer: 0, 90, 180, or 270")
+    return Cv2Rotation(-90 if value == 270 else value)
+
+
+def rotated_camera_dimensions(
+    width: int | None, height: int | None, rotation: Cv2Rotation
+) -> tuple[int | None, int | None]:
+    if rotation in (Cv2Rotation.ROTATE_90, Cv2Rotation.ROTATE_270):
+        return height, width
+    return width, height
+
+
 def make_cameras_from_configs(camera_configs: dict[str, CameraConfig]) -> dict[str, Camera]:
     cameras: dict[str, Camera] = {}
 
