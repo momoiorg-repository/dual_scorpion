@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -11,15 +11,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import PortDetectionModal from "@/components/ui/PortDetectionModal";
 import { useApi } from "@/contexts/ApiContext";
 import { apiRequest } from "@/lib/apiClient";
-import { filterSelectableSerialPorts } from "@/lib/serialPorts";
-
-interface PortList {
-  status: "success" | "error";
-  ports?: string[];
-  message?: string;
-}
+import { listSelectableSerialPorts } from "@/lib/serialPorts";
 
 interface MotorSetupResult {
   name: string;
@@ -46,12 +41,14 @@ export default function HumanGripperSetupDialog() {
   const [motorId, setMotorId] = useState("1");
   const [port, setPort] = useState("");
   const [ports, setPorts] = useState<string[]>([]);
+  const [findingPort, setFindingPort] = useState(false);
+  const findPortButton = useRef<HTMLButtonElement>(null);
   const [scanning, setScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [calibration, setCalibration] = useState<GripperCalibrationStatus | null>(null);
-  const canSubmit = name && port && model.trim() && motorId && !scanning && !submitting;
+  const canSubmit = name && port && model.trim() && motorId && !scanning && !findingPort && !submitting;
   const savingCalibration = calibration?.status === "capturing" && calibration.step === calibration.total_steps;
 
   useEffect(() => {
@@ -100,17 +97,19 @@ export default function HumanGripperSetupDialog() {
     };
   }, [baseUrl, fetchWithHeaders, sessionId]);
 
-  const scanPorts = async () => {
+  const scanPorts = async (preferredPort?: string) => {
     setScanning(true);
     setFeedback(null);
     try {
-      const data = await apiRequest<PortList>(baseUrl, fetchWithHeaders, "/available-ports");
-      if (data.status !== "success") {
-        throw new Error(data.message || "Could not list serial ports.");
-      }
-      const options = filterSelectableSerialPorts(data.ports ?? []);
+      const options = await listSelectableSerialPorts(baseUrl, fetchWithHeaders);
       setPorts(options);
-      setPort((previous) => (options.includes(previous) ? previous : ""));
+      setPort((previous) => {
+        const selected = preferredPort ?? previous;
+        return options.includes(selected) ? selected : "";
+      });
+      if (preferredPort && !options.includes(preferredPort)) {
+        setFeedback({ message: "The detected port is no longer connected. Reconnect the gripper and find its port again.", error: true });
+      }
     } catch (error) {
       setPorts([]);
       setPort("");
@@ -121,7 +120,7 @@ export default function HumanGripperSetupDialog() {
   };
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (submitting || sessionId) return;
+    if (submitting || sessionId || findingPort) return;
     setOpen(nextOpen);
     if (nextOpen && !scanning) void scanPorts();
   };
@@ -232,13 +231,13 @@ export default function HumanGripperSetupDialog() {
           </div>
         ) : (
           <form onSubmit={submitMotor} className="space-y-4" aria-busy={submitting}>
-            <fieldset disabled={submitting} className="space-y-4">
+            <fieldset disabled={submitting || findingPort} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="human-gripper-name">Gripper</Label>
                 <select
                   id="human-gripper-name"
                   value={name}
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) => { setName(event.target.value); setPort(""); }}
                   className={selectClassName}
                   required
                 >
@@ -249,12 +248,12 @@ export default function HumanGripperSetupDialog() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="human-gripper-port">Serial port</Label>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <select
                     id="human-gripper-port"
                     value={port}
                     onChange={(event) => setPort(event.target.value)}
-                    className={selectClassName}
+                    className={`${selectClassName} min-w-44 flex-1`}
                     disabled={scanning}
                     required
                   >
@@ -271,6 +270,16 @@ export default function HumanGripperSetupDialog() {
                     className="border-gray-700 bg-gray-900 hover:bg-gray-700 hover:text-white"
                   >
                     Refresh
+                  </Button>
+                  <Button
+                    ref={findPortButton}
+                    type="button"
+                    variant="outline"
+                    onClick={() => setFindingPort(true)}
+                    disabled={!name || scanning}
+                    className="border-gray-700 bg-gray-900 hover:bg-gray-700 hover:text-white"
+                  >
+                    Find port
                   </Button>
                 </div>
               </div>
@@ -323,6 +332,12 @@ export default function HumanGripperSetupDialog() {
             {feedback.message}
           </p>
         )}
+        <PortDetectionModal open={findingPort} onOpenChange={setFindingPort} robotType="human-gripper"
+          targetLabel={name} onPortDetected={(detectedPort) => void scanPorts(detectedPort)}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            findPortButton.current?.focus();
+          }} />
       </DialogContent>
     </Dialog>
   );

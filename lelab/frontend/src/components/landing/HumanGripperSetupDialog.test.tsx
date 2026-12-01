@@ -65,6 +65,50 @@ test("writes the selected gripper settings only when submitted", async () => {
   });
 });
 
+test("finds the selected gripper by unplugging and uses its new port after reconnecting", async () => {
+  const previous = "/dev/ttyACM1";
+  const reconnected = "/dev/ttyACM2";
+  const other = "/dev/ttyUSB0";
+  let connectedPorts = [other, previous];
+  let polls = 0;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/available-ports") {
+      return Response.json({ status: "success", ports: ["/dev/tty", "/dev/tty0", "/dev/ttyprintk", ...connectedPorts] });
+    }
+    expect(path).toBe("/detect-port-after-disconnect");
+    expect(JSON.parse(String(options?.body)).ports_before).toEqual([other, previous]);
+    if (polls++ === 0) return Response.json({ detail: "Timed out waiting" }, { status: 408 });
+    connectedPorts = [other];
+    return Response.json({ status: "success", port: previous });
+  });
+
+  vi.useFakeTimers();
+  try {
+    await withGripperDialog(fetchMock, async (dialog) => {
+      await selectGripper(dialog, "HumanGripper_R");
+      const find = Array.from(dialog.querySelectorAll("button")).find((button) => button.textContent === "Find port")!;
+      await act(async () => find.click());
+      const detection = [...document.querySelectorAll('[role="dialog"]')].at(-1)!;
+      expect(detection.textContent).toContain("Reconnect HumanGripper_R");
+      expect(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+      expect(polls).toBe(2);
+
+      connectedPorts = [other, reconnected];
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(detection.textContent).toContain(reconnected);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      const select = dialog.querySelector<HTMLSelectElement>("#human-gripper-port")!;
+      expect(select.value).toBe(reconnected);
+      expect(select.querySelector(`option[value="${previous}"]`)).toBeNull();
+      expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+      expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).not.toContain("/save-robot-port");
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("captures three gripper positions through the calibration session", async () => {
   const prompts = ["Hold the gripper halfway open", "Fully close the gripper", "Fully open the gripper"];
   const captured: number[] = [];

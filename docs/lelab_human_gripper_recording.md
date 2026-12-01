@@ -13,6 +13,8 @@ GUI は新しい Dataset を `HF_LEROBOT_HOME/<repo-id>` に保存します。Ra
 
 ## 準備と校正
 
+モーターの設定では、トップページの **Human Gripper Motor Setup** で左右を選び、**Find port** を押します。案内が出てから選んだ側のUSBケーブルだけを抜き、**Reconnect** が表示されたら挿し直します。戻ってきたシリアルポートが設定欄に入ります。
+
 **閉じ角が分からない場合**は `Closed CAD angle (optional)` を空欄にします。LeLab は With Camera と一致する既存の表示用グリッパー設定と、左右のモーター校正JSONを使います。右モーター校正が保存済みなら、`Enter table measurements` のモーター校正パスも空欄にできます。開閉角はモデルに基づく換算値として記録します。実機再生時は、既存の実測済み安全プロファイルの閉じ角と照合します。
 
 1. Mocopi アプリで標準校正を済ませます。UDP 宛先を LeLab が動いている PC に設定します。
