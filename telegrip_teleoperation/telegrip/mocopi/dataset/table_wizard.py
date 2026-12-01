@@ -10,8 +10,13 @@ from .session import Session
 from .table_visualization import alignment_plot, cad_plot, preview_plot
 
 
-def cad_guide(config, directory, *, side, closed, support):
+def cad_guide(config, directory, *, side, closed, support, view_mapping=None):
+    provenance = None
+    if closed is None:
+        closed, _, provenance = cad.view_gripper_endpoints(config, side, view_mapping)
     report, parts = cad.cad_contact(config, side, closed, detailed_visual=True)
+    if provenance:
+        report["nominal_gripper_endpoints"] = provenance
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
     cad_plot(directory / f"{side}-contact.png", report, parts, support=support)
@@ -125,14 +130,23 @@ def wizard(config, args):
     print("同じ手首ベルト位置と握り方を維持し、Mocopi Reset 後は別の参照 ID を使います。")
     mount, sensor = _ask("手首マウント ID > "), _ask("Mocopi センサー ID > ")
     closed = args.closed_cad_deg
+    view_mapping = str(Path(args.view_mapping).expanduser().resolve()) if args.view_mapping else None
+    encoder_fit = {}
     if closed is None:
-        closed = _numbers("実測した Robot の完全閉 CAD 角 [deg] > ", 1)
+        motor_path = (
+            str(Path(args.motor_calibration).expanduser().resolve()) if args.motor_calibration else None
+        )
+        table.encoder_gripper(config, side, motor_path, view_mapping)
+        encoder_fit = {"encoder_endpoints": {"motor_calibration": motor_path, "view_mapping": view_mapping}}
+        print("モーター校正とWith Camera設定から開閉量を換算します。")
     quality = {
         "max_contact_m": _numbers("接触点の許容誤差 [mm] [5] > ", 1, 5) / 1000,
         "max_registration_m": _numbers("独立 Base 点の許容誤差 [mm] [5] > ", 1, 5) / 1000,
         "max_orientation_deg": _numbers("独立姿勢の許容誤差 [deg] [3] > ", 1, 3),
     }
-    report = cad_guide(config, root / "cad", side=side, closed=closed, support=args.support)
+    report = cad_guide(
+        config, root / "cad", side=side, closed=closed, support=args.support, view_mapping=view_mapping
+    )
     print(f"図を開き、固定指外側の先端角を探してください · {root / 'cad' / (side + '-contact.png')}")
     print(
         "机の縁にテープ印を付け、図のように本体を縁の外へ出します。顎を閉じたまま左右・前後・斜めへ傾けます。"
@@ -218,7 +232,12 @@ def wizard(config, args):
             ("validation", "独立姿勢", 2, validation),
         )
     }
-    closed_count = _numbers("閉状態の HumanGripper 生カウント > ", 1)
+    if closed is not None:
+        encoder_fit = {
+            "human_closed_count": _numbers("閉状態の HumanGripper 生カウント > ", 1),
+            "gripper": _angles(),
+            "robot_closed_cad_deg": closed,
+        }
     recipe = {
         "method": table.METHOD,
         "world": epoch,
@@ -235,12 +254,10 @@ def wizard(config, args):
                 "pivot_fit": str(fit),
                 "pivot_validation": str(check),
                 "orientation": poses,
-                "gripper": _angles(),
+                **encoder_fit,
                 "pivot_fit_crop_s": fit_crop or None,
                 "pivot_validation_crop_s": check_crop or None,
                 "support": args.support,
-                "robot_closed_cad_deg": closed,
-                "human_closed_count": closed_count,
             }
         },
     }

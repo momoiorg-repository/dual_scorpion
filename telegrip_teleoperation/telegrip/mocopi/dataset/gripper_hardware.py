@@ -184,6 +184,18 @@ def prepare(
     rigidity_sha = None
     acceleration_limit = profile.get("max_arm_acceleration_deg_s2")
     if table_method:
+        for side, calibrated in calibration.get("sides", {}).items():
+            if side not in plan.get("active_sides", SIDES):
+                continue
+            source = calibrated["gripper"]
+            if (
+                source.get("angle_source") == "nominal_cad"
+                and abs(source["angle_to_robot_joint_deg"][0][1] - profile["sides"][side]["cad_closed_deg"])
+                > 0.75
+            ):
+                raise ValueError(
+                    f"{side}: saved CAD closure disagrees with the measured follower safety profile"
+                )
         if not rigidity_report:
             raise ValueError("With Camera table preflight requires an independent --rigidity-report")
         rigid = json.loads(Path(rigidity_report).read_text())

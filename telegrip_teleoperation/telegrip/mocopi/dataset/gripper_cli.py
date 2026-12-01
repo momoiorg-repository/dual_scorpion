@@ -25,7 +25,8 @@ def add_commands(sub):
     )
     for entry in (guide, wizard):
         entry.add_argument("--side", choices=tuple(BONES), required=entry is guide)
-        entry.add_argument("--closed-cad-deg", type=float, required=entry is guide)
+        entry.add_argument("--closed-cad-deg", type=float, help="Manual override for the saved CAD endpoint")
+        entry.add_argument("--view-mapping", help="With Camera mapping YAML with display gripper endpoints")
         entry.add_argument("--support", choices=("edge", "plane"), default="edge")
     guide.add_argument("--output", required=True)
     wizard.add_argument("--work-dir", required=True)
@@ -33,6 +34,7 @@ def add_commands(sub):
         "--record-pivot", action="store_true", help="Prompt before recording Mocopi and camera"
     )
     wizard.add_argument("--duration", type=float, default=25)
+    wizard.add_argument("--motor-calibration", help="HumanGripper motor calibration JSON")
     table_pivot = sub.add_parser("human-gripper-table-pivot", help="Fit and plot a contact-only pivot")
     for option in ("fit", "validation", "output"):
         table_pivot.add_argument(f"--{option}", required=True)
@@ -190,7 +192,12 @@ def dispatch(args, config):
             return table_wizard.wizard(config, args)
         if command == "human-gripper-table-cad":
             return table_wizard.cad_guide(
-                config, args.output, side=args.side, closed=args.closed_cad_deg, support=args.support
+                config,
+                args.output,
+                side=args.side,
+                closed=args.closed_cad_deg,
+                support=args.support,
+                view_mapping=args.view_mapping,
             )
         return table_wizard.pivot_preview(
             config,

@@ -34,14 +34,16 @@ function numbers(text: string, size: number) {
 }
 
 export default function TableCalibrationMeasurements({
-  disabled, submit, error,
-}: { disabled: boolean; submit: (values: unknown) => void; error: (message: string) => void }) {
+  disabled, submit, error, useSavedGripper,
+}: { disabled: boolean; submit: (values: unknown) => void; error: (message: string) => void; useSavedGripper: boolean }) {
   const [values, setValues] = useState<Record<string, string>>({});
   function build() {
     try {
       const marks = numbers(values.table ?? "", 3);
       if (marks.length !== 3) throw new Error("Enter three table reference points.");
-      for (const key of ["sensor_id", "mount_id", "physical_contact_evidence", "pose_fit", "pose_validation", "motor_calibration", "gripper_basis"]) {
+      const required = ["sensor_id", "mount_id", "physical_contact_evidence", "pose_fit", "pose_validation"];
+      if (!useSavedGripper) required.push("motor_calibration", "gripper_basis");
+      for (const key of required) {
         if (!values[key]?.trim()) throw new Error("Fill in all measured calibration fields.");
       }
       submit({
@@ -51,19 +53,21 @@ export default function TableCalibrationMeasurements({
         position_validation: numbers(values.position_validation ?? "", 4),
         orientation_fit: lines(values.orientation_fit ?? ""),
         orientation_validation: lines(values.orientation_validation ?? ""),
-        human_closed_count: numbers(values.human_closed_count ?? "", 1)[0][0],
-        gripper_fit: numbers(values.gripper_fit ?? "", 3),
-        gripper_validation: numbers(values.gripper_validation ?? "", 3),
-        gripper_limits: numbers(values.gripper_limits ?? "", 2)[0],
-        gripper_max_deg: numbers(values.gripper_max_deg ?? "", 1)[0][0],
+        ...(!useSavedGripper && {
+          human_closed_count: numbers(values.human_closed_count ?? "", 1)[0][0],
+          gripper_fit: numbers(values.gripper_fit ?? "", 3),
+          gripper_validation: numbers(values.gripper_validation ?? "", 3),
+          gripper_limits: numbers(values.gripper_limits ?? "", 2)[0],
+          gripper_max_deg: numbers(values.gripper_max_deg ?? "", 1)[0][0],
+        }),
       });
     } catch (e) { error((e as Error).message); }
   }
   return <details className="space-y-3 rounded-lg border p-3">
     <summary className="cursor-pointer text-sm font-medium">Enter table measurements</summary>
     <div className="grid gap-3 sm:grid-cols-2">
-      {inputs.map(([key, label]) => <label key={key} className="grid gap-1 text-sm text-muted-foreground">
-        {label}
+      {inputs.filter(([key]) => !useSavedGripper || (key !== "human_closed_count" && !key.startsWith("gripper_"))).map(([key, label]) => <label key={key} className="grid gap-1 text-sm text-muted-foreground">
+        {label}{key === "motor_calibration" && useSavedGripper && " (optional if saved by LeLab)"}
         <textarea rows={key.endsWith("_fit") || key.endsWith("_validation") || key === "table" ? 3 : 1}
           className="rounded-md border bg-background p-2 text-foreground" value={values[key] ?? ""}
           onChange={e => setValues(old => ({ ...old, [key]: e.target.value }))} />

@@ -530,6 +530,10 @@ def episode_manifest(session, plan, repo_id, calibration):
         "full_plan_sha256": bundle.signature(plan),
         "state_action_names": JOINTS,
         "gripper_recorded": True,
+        "gripper_angle_source": {
+            side: calibration["sides"][side]["gripper"].get("angle_source", "measured")
+            for side in recorded_sides
+        },
         "active_sides": recorded_sides,
         "world": calibration["world"],
         "contact_dynamics_verified": False,

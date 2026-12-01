@@ -91,7 +91,7 @@ export default function MocopiRecording() {
   const [cameraTestBusy, setCameraTestBusy] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [calibrationJob, setCalibrationJob] = useState({ command: "cad", side: "left", closed_cad_deg: "", fit: "", validation: "", recipe: "", measurement: "" });
+  const [calibrationJob, setCalibrationJob] = useState({ command: "cad", side: "left", closed_cad_deg: "", view_mapping: "", fit: "", validation: "", recipe: "", measurement: "" });
   const [jobId, setJobId] = useState("");
   const [job, setJob] = useState<{ status: string; result?: unknown; error?: string } | null>(null);
   const [cubeScene, setCubeScene] = useState("");
@@ -208,8 +208,9 @@ export default function MocopiRecording() {
   }
   const control = (name: string) => void run("/sessions/" + id + "/" + name, {});
   const calibrationFields = {
-    cad: ["closed_cad_deg"], pivot: ["fit", "validation"], calibrate: ["recipe", "fit", "validation", "closed_cad_deg"], rigidity: ["measurement"],
+    cad: ["closed_cad_deg", "view_mapping"], pivot: ["fit", "validation"], calibrate: ["recipe", "fit", "validation", "closed_cad_deg", "view_mapping"], rigidity: ["measurement"],
   }[calibrationJob.command] ?? [];
+  const savedGripperEndpoints = !calibrationJob.closed_cad_deg.trim();
   const changeCamera = (role: ManagedCameraRole, camera: Camera) => setCfg(old => role === "head"
     ? { ...old, camera }
     : { ...old, wrist_cameras: { ...old.wrist_cameras, [role === "wrist_left" ? "left" : "right"]: camera } });
@@ -428,16 +429,22 @@ export default function MocopiRecording() {
             <option value="rigidity">Independent rigidity validation</option></select></Field>
           <Field label="Calibration side"><select className={inputStyle} value={calibrationJob.side}
             onChange={e => setCalibrationJob(old => ({ ...old, side: e.target.value }))}><option value="left">Left</option><option value="right">Right</option></select></Field>
-          {calibrationFields.map(field => <Field key={field} label={field.replace(/_/g, " ")}><input className={inputStyle}
+          {calibrationFields.map(field => <Field key={field} label={field === "closed_cad_deg" ? "Closed CAD angle (optional)" :
+            field === "view_mapping" ? "With Camera mapping (auto-detect if blank)" : field.replace(/_/g, " ")}><input className={inputStyle}
+            type={field === "closed_cad_deg" ? "number" : "text"} step={field === "closed_cad_deg" ? "any" : undefined}
             value={calibrationJob[field as keyof typeof calibrationJob]} onChange={e => setCalibrationJob(old => ({ ...old, [field]: e.target.value }))} /></Field>)}
         </div>
-        <Button disabled={busy || (calibrationJob.command === "cad" && !calibrationJob.closed_cad_deg)} onClick={() => void run("/calibration-jobs", {
-          ...calibrationJob, closed_cad_deg: calibrationJob.closed_cad_deg ? Number(calibrationJob.closed_cad_deg) : null, calibration: cfg.calibration || null,
+        {savedGripperEndpoints && ["cad", "calibrate"].includes(calibrationJob.command) && <p className="text-xs text-muted-foreground">
+          Leave the angle blank to use the saved With Camera gripper endpoints.
+        </p>}
+        <Button disabled={busy || (calibrationJob.command === "calibrate" && !calibrationJob.recipe)} onClick={() => void run("/calibration-jobs", {
+          ...calibrationJob, closed_cad_deg: savedGripperEndpoints ? null : Number(calibrationJob.closed_cad_deg), calibration: cfg.calibration || null,
         }, true)}>Run calibration step</Button>
         {calibrationJob.command === "calibrate" && <TableCalibrationMeasurements
-          disabled={busy || !calibrationJob.fit || !calibrationJob.validation || !calibrationJob.closed_cad_deg}
+          useSavedGripper={savedGripperEndpoints}
+          disabled={busy || !calibrationJob.fit || !calibrationJob.validation}
           error={setError} submit={measurements => void run("/calibration-jobs", { ...calibrationJob, measurements,
-            closed_cad_deg: Number(calibrationJob.closed_cad_deg) }, true)} />}
+            closed_cad_deg: savedGripperEndpoints ? null : Number(calibrationJob.closed_cad_deg) }, true)} />}
         {job?.status === "completed" && calibrationJob.command === "cad" && <img className="max-w-3xl rounded" alt="CAD contact guide" src={baseUrl + root + "/jobs/" + jobId + "/files/cad/" + calibrationJob.side + "-contact.png"} />}
       </details>
       <section className={panel + " space-y-3"}>

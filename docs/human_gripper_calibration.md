@@ -5,12 +5,12 @@
 机の直線の縁とテープを使います。専用治具の設計・製造は不要です。まず完成した HumanGripper の固定指に、With Camera CAD 図の赤い外角があることを確認します。取手、パッド、印刷Rや組み付け公差で同じ角を特定できない場合は、この方式の校正不能と判断します。
 
 ```bash
-mocopi-dataset human-gripper-table-cad --side left --closed-cad-deg "$CLOSED_CAD_DEG" --output "$RUN/cad"
-mocopi-dataset human-gripper-table-wizard --side left --closed-cad-deg "$CLOSED_CAD_DEG" \
+mocopi-dataset human-gripper-table-cad --side left --output "$RUN/cad"
+mocopi-dataset human-gripper-table-wizard --side left \
   --work-dir "$RUN/calibration" --record-pivot --duration 25
 ```
 
-`CLOSED_CAD_DEG` は実機グリッパーの安全な完全閉角を CAD 座標に換算した値です。左右で別々に測ります。CAD ゼロ角は関節の図面上の基準で、完全閉の値は開閉の実測から取得します。`human-gripper-table-cad` は `<side>-contact.png`、`<side>-alignment.png`、JSON を保存します。
+全閉角を省略すると、With Camera のモデルと一致する `config/mocopi/hardware/` の表示用設定から閉・開角を取り込みます。複数の設定に異なる値がある場合は `--view-mapping` で YAML を選びます。Wizard はその両端に保存済みモーター校正のエンコーダ範囲を対応付け、モデルに基づく換算値として保存します。実測の開閉量で校正する場合は `--closed-cad-deg` を指定します。図のコマンドは `<side>-contact.png`、`<side>-alignment.png`、JSON を保存します。
 
 1. **接触 Pivot**。赤い固定指外角を閉状態でテープ印に軽く当て、指の付け根と取手を縁の外に出します。角を滑らせず、左右、前後、斜めにゆっくり往復します。図の開始姿勢から12°程度を目安に動かし、姿勢の広がりを確認します。同じ角と印で別の20〜30秒を検証用に収録します。平面上だけで第二軸が不足する場合は縁に移動します。縁の丸みやテープ厚で角が転がる場合は別の直線の縁で確認し、再現できなければ止めます。
 2. **姿勢合わせ**。`*-alignment.png` の紫矢印は固定指のパッド隣の剛体平面、青矢印は先端寄りの横段の面を示します。左の紫の外向きは `-x`、右は `+x`、青の外向きは両側 `-y` です。机と直交テープ線、または直角な手持ちの直方体に合わせます。たとえば左で面基準 `+y` を机内向きに、紫の外向き `-x` を上にそろえたら `+y -x` と記入します。別の姿勢は、縁や直方体の垂直面も使い、上向きの軸と机内向きの軸を入れ替えます。静止した時刻を、方向が異なる fit 3姿勢以上と独立テイク2姿勢以上で記録します。上下の指定だけではヨーが定まらないため拒否します。面の法線は CAD から読み、手元の面が一致するかと方向合わせの精度は現物で確認します。

@@ -5,6 +5,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import numpy as np
+import yaml
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
@@ -46,6 +47,33 @@ def require_model(config):
         checksum.update(path.relative_to(ROOT).as_posix().encode() + b"\0" + hashlib.sha256(payload).digest())
     result["mjcf_assets"] = {"count": len(assets), "sha256": checksum.hexdigest()}
     return result
+
+
+def view_gripper_endpoints(config, side, mapping=None):
+    """Read the existing visualization endpoints for this exact With Camera model."""
+    model_sha = require_model(config)["mjcf"]["sha256"]
+    paths = [Path(mapping)] if mapping else sorted((ROOT / "config/mocopi/hardware").glob("*.yaml"))
+    matches = []
+    for path in paths:
+        payload = path.read_bytes()
+        doc = yaml.safe_load(payload)
+        if not isinstance(doc, dict) or doc.get("mujoco_model_sha256") != model_sha:
+            continue
+        values = doc.get("view_gripper_deg", {}).get(side)
+        if values:
+            endpoints = np.asarray([values["closed"], values["open"]], dtype=float)
+            if (
+                endpoints.shape != (2,)
+                or not np.isfinite(endpoints).all()
+                or np.max(abs(endpoints)) > 180
+                or endpoints[0] == endpoints[1]
+            ):
+                raise ValueError(f"Invalid {side} gripper endpoints in {path.name}")
+            matches.append((*endpoints.tolist(), path.name, hashlib.sha256(payload).hexdigest()))
+    if not matches or len({item[:2] for item in matches}) != 1:
+        raise ValueError(f"Select a With Camera mapping with unambiguous {side} gripper endpoints")
+    closed, opened, name, digest = matches[0]
+    return closed, opened, {"mapping": name, "sha256": digest}
 
 
 def _origin(node):

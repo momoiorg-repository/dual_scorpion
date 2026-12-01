@@ -13,8 +13,10 @@ GUI は新しい Dataset を `HF_LEROBOT_HOME/<repo-id>` に保存します。Ra
 
 ## 準備と校正
 
+**閉じ角が分からない場合**は `Closed CAD angle (optional)` を空欄にします。LeLab は With Camera と一致する既存の表示用グリッパー設定と、左右のモーター校正JSONを使います。右モーター校正が保存済みなら、`Enter table measurements` のモーター校正パスも空欄にできます。開閉角はモデルに基づく換算値として記録します。実機再生時は、既存の実測済み安全プロファイルの閉じ角と照合します。
+
 1. Mocopi アプリで標準校正を済ませます。UDP 宛先を LeLab が動いている PC に設定します。
-2. [机上校正](human_gripper_calibration.md)に従い、固定指外角、完全閉 CAD 角、基準線、ロボット Base 座標の基準点を確認します。
+2. [机上校正](human_gripper_calibration.md)に従い、固定指外角、基準線、ロボット Base 座標の基準点を確認します。
 3. **Table calibration → CAD contact guide** で左右の接触点画像を確認します。**Record calibration take** または `mocopi-dataset capture` で別々に撮り、**Fit and validate pivot takes** に2つの Raw パスを入力します。
 4. 姿勢、World、開口角の計測は現物で行い、[机上校正手順](human_gripper_quickstart.md)の `human-gripper-table-wizard` か測定レシピを使います。**Enter table measurements** に計測した時刻・座標・角度を入力すれば、その場でレシピを生成して同じ校正処理を実行します。既存レシピも指定できます。この画面から生成する校正は片腕単位です。双腕の場合は既存の双腕レシピを指定します。**Independent rigidity validation** に未使用の計測 JSON を指定できます。
 5. **Calibration JSON** に検証済みの JSON を選び、**Inspect calibration** を開いて、モデル、Calibration ID、接触点、オフセット、位置と角度の検証結果を確認します。Mocopi の Reset やセンサー再装着後は、World と現物の整合を再検証します。

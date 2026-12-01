@@ -91,6 +91,7 @@ class CalibrationJob(BaseModel):
     command: Literal["cad", "pivot", "calibrate", "rigidity"]
     side: Literal["left", "right"] = "left"
     closed_cad_deg: float | None = None
+    view_mapping: str | None = None
     fit: str | None = None
     validation: str | None = None
     recipe: str | None = None
@@ -701,6 +702,28 @@ def _write_table_recipe(root, body):
             {"session": raw, "timestamp_s": float(stamp), "alignment_axes_along_table_xz": axes}
             for stamp, *axes in data["orientation_" + label]
         ]
+    if body.closed_cad_deg is None:
+        gripper = {
+            "encoder_endpoints": {
+                "motor_calibration": _path(data["motor_calibration"])
+                if data.get("motor_calibration")
+                else None,
+                "view_mapping": _path(body.view_mapping) if body.view_mapping else None,
+            }
+        }
+    else:
+        gripper = {
+            "gripper": table_wizard.angle_recipe(
+                data["gripper_fit"],
+                data["gripper_validation"],
+                _path(data["motor_calibration"]),
+                data["gripper_basis"],
+                data["gripper_limits"],
+                data["gripper_max_deg"],
+            ),
+            "robot_closed_cad_deg": body.closed_cad_deg,
+            "human_closed_count": data["human_closed_count"],
+        }
     recipe = {
         "method": table.METHOD,
         "world": bundle.world_context(source),
@@ -717,25 +740,16 @@ def _write_table_recipe(root, body):
                 "pivot_fit": pivot_fit,
                 "pivot_validation": pivot_validation,
                 "orientation": orientation,
-                "gripper": table_wizard.angle_recipe(
-                    data["gripper_fit"],
-                    data["gripper_validation"],
-                    _path(data["motor_calibration"]),
-                    data["gripper_basis"],
-                    data["gripper_limits"],
-                    data["gripper_max_deg"],
-                ),
+                **gripper,
                 "support": "edge",
-                "robot_closed_cad_deg": body.closed_cad_deg,
-                "human_closed_count": data["human_closed_count"],
             }
         },
     }
-    if body.closed_cad_deg is None or any(
+    if any(
         not isinstance(data[key], str) or not data[key].strip()
         for key in ("sensor_id", "mount_id", "physical_contact_evidence")
     ):
-        raise ValueError("Enter the closed CAD angle, sensor and mount IDs, and observed contact evidence")
+        raise ValueError("Enter the sensor and mount IDs and observed contact evidence")
     path = root / "table-recipe.json"
     bundle.write_new_json(path, recipe)
     return path
@@ -750,10 +764,13 @@ def calibration_job(body: CalibrationJob):
     def run(root):
         cfg = _config()
         if body.command == "cad":
-            if body.closed_cad_deg is None:
-                raise ValueError("Enter the measured closed CAD angle")
             return table_wizard.cad_guide(
-                cfg, root / "cad", side=body.side, closed=body.closed_cad_deg, support="edge"
+                cfg,
+                root / "cad",
+                side=body.side,
+                closed=body.closed_cad_deg,
+                support="edge",
+                view_mapping=_path(body.view_mapping) if body.view_mapping else None,
             )
         if body.command == "pivot":
             return table_wizard.pivot_preview(

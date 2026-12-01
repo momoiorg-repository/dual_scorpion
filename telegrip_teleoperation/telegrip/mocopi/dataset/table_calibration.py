@@ -203,6 +203,44 @@ def _observation(config, root, defaults, epoch, evidence):
     return read
 
 
+def encoder_gripper(config, side, motor_path, mapping_path=None):
+    """Map recorded encoder travel to nominal CAD travel using a saved motor calibration."""
+    import hashlib
+    import json
+
+    from lerobot.utils.constants import HF_LEROBOT_CALIBRATION, TELEOPERATORS
+
+    name = f"HumanGripper_{side[0].upper()}"
+    path = (
+        Path(motor_path)
+        if motor_path
+        else (HF_LEROBOT_CALIBRATION / TELEOPERATORS / "human_gripper" / f"{name}.json")
+    )
+    if not path.is_file():
+        raise ValueError(f"Complete the single-motor calibration for {name} first: {path}")
+    payload = path.read_bytes()
+    motor = json.loads(payload).get(name, {})
+    low, high, drive = (motor.get(key) for key in ("range_min", "range_max", "drive_mode"))
+    if (
+        any(type(value) is not int for value in (low, high, drive))
+        or not 0 <= low < high
+        or drive not in (0, 1)
+    ):
+        raise ValueError(f"Run the single-motor calibration for {name} first")
+    closed, opened, provenance = cad.view_gripper_endpoints(config, side, mapping_path)
+    travel = abs(opened - closed)
+    count = high if drive else low
+    return {
+        "human_calibration_sha256": hashlib.sha256(payload).hexdigest(),
+        "measurement_basis": "Saved HumanGripper encoder endpoints scaled to With Camera display angles",
+        "angle_source": "nominal_cad",
+        "view_mapping": provenance,
+        "human_count_to_angle_deg": [[low, travel if drive else 0], [high, 0 if drive else travel]],
+        "angle_to_robot_joint_deg": [[0, closed], [travel, opened]],
+        "safe_robot_joint_deg": sorted((closed, opened)),
+    }, count
+
+
 def calibrate(config, recipe, recipe_path, output, *, report_dir=None):
     model = cad.require_model(config)
     root = recipe_path.parent
@@ -232,24 +270,36 @@ def calibrate(config, recipe, recipe_path, output, *, report_dir=None):
         if fit_info["sha256"] == check_info["sha256"]:
             raise ValueError("Record independent fit and validation pivot sweeps")
         pivot = fit_contact(fit, check, contact_limit)
-        info, parts = cad.cad_contact(config, side, float(row["robot_closed_cad_deg"]))
-        safety_mode = row.get("support", "edge")
-        if safety_mode not in ("edge", "plane") or (safety_mode == "edge" and not info["edge_support"]):
-            raise ValueError("Current CAD closure has no feasible selected table support")
-        mapping = row["gripper"]
+        nominal = "gripper" not in row
+        if nominal:
+            source = row["encoder_endpoints"]
+            motor_path, view_path = source.get("motor_calibration"), source.get("view_mapping")
+            mapping, closed_count = encoder_gripper(
+                config,
+                side,
+                root / motor_path if motor_path else None,
+                root / view_path if view_path else None,
+            )
+        else:
+            mapping, closed_count = row["gripper"], row["human_closed_count"]
         for name in ("human_count_to_angle_deg", "angle_to_robot_joint_deg"):
             change = np.diff(np.asarray(mapping[name], dtype=float)[:, 1])
             if not (np.all(change > 0) or np.all(change < 0)):
                 raise ValueError(f"{name} must be monotonic for physical opening/closing")
         if not any(
-            abs(row["human_closed_count"] - count) <= 1
+            abs(closed_count - count) <= 1
             for count in (
                 mapping["human_count_to_angle_deg"][0][0],
                 mapping["human_count_to_angle_deg"][-1][0],
             )
         ):
             raise ValueError("The measured closed count must correspond to an endpoint")
-        closed = map_gripper(mapping, row["human_closed_count"])[1]
+        closed = map_gripper(mapping, closed_count)[1]
+        cad_closed = row.get("robot_closed_cad_deg")
+        info, parts = cad.cad_contact(config, side, closed if cad_closed is None else float(cad_closed))
+        safety_mode = row.get("support", "edge")
+        if safety_mode not in ("edge", "plane") or (safety_mode == "edge" and not info["edge_support"]):
+            raise ValueError("Current CAD closure has no feasible selected table support")
         if abs(closed - info["robot_closed_cad_deg"]) > 0.75:
             raise ValueError("Measured closed encoder count and CAD closed angle disagree")
         if not any(
@@ -257,7 +307,11 @@ def calibrate(config, recipe, recipe_path, output, *, report_dir=None):
             for _, angle in mapping["angle_to_robot_joint_deg"]
         ):
             raise ValueError("Include the measured closed calibration endpoint in the angle mapping")
-        angle_validation = bundle._validate_angle(mapping)
+        angle_validation = (
+            {"status": "nominal_cad", "physical_angle_verified": False}
+            if nominal
+            else bundle._validate_angle(mapping)
+        )
         sides[side] = {
             "sensor_id": row["sensor_id"],
             "mount_id": row["mount_id"],

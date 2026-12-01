@@ -17,17 +17,17 @@
 2. **With Camera モデルを確認する。** `tracking.yaml` は `with_camera/mujoco/scorpion.xml` を参照します。下の CAD コマンドが MJCF、URDF、ROS URDF と Mesh のハッシュを出します。Mesh の一部は With Camera の URDF が指定する共通資産です。
 3. **Mocopi を標準校正する。** スマホアプリの標準校正を終え、SEND 開始後に `mocopi-track mocopi-check --duration 10` で受信を確認します。
 4. **HumanGripper を装着する。** `mocopi-track mount-check` の装着案内に従います。普段どおり取手を握り、手首ベルトの位置・マウント ID を記録します。Mocopi を Reset した場合は参照 ID を更新して再登録します。
-5. **CAD の接触点を確認する。** `CLOSED_CAD_DEG` は Robot の現物で測った完全閉の CAD 角度です。赤い印の固定指外角と、姿勢合わせに使う2面が手元の HumanGripper にあることを確認します。
+5. **CAD の接触点を確認する。** With Camera に対応する既存の表示用グリッパー設定を使います。赤い印の固定指外角と、姿勢合わせに使う2面が手元の HumanGripper にあることを確認します。
 
    ```bash
-   mocopi-dataset human-gripper-table-cad --side left --closed-cad-deg "$CLOSED_CAD_DEG" \
+   mocopi-dataset human-gripper-table-cad --side left \
      --output "$RUN/cad"
    ```
 
 6. **机の縁で Pivot を収録する。** 直線の縁にテープ印を貼り、固定指外角を印に軽く当てます。閉じたまま本体を縁の外に出し、図の開始姿勢から左右、前後、斜めへ傾けます。それぞれ往復し、角と印がずれた場合は取り直します。20〜30秒ずつ、fit と独立検証を別々に収録します。Wizard に `--record-pivot` を付けると2本を対話中に収録できます。録画済みの場合は省略してフォルダーを指定します。
 
    ```bash
-   mocopi-dataset human-gripper-table-wizard --side left --closed-cad-deg "$CLOSED_CAD_DEG" \
+   mocopi-dataset human-gripper-table-wizard --side left \
      --work-dir "$RUN/calibration" --record-pivot --duration 25
    ```
 
@@ -41,7 +41,7 @@
      --reference-id "$REFERENCE_ID" --output "$RUN/alignment-validation"
    ```
 
-9. **開閉量を校正する。** `lerobot-setup-motors` と `lerobot-calibrate` の保存済み HumanGripper 校正を使います。閉・開の生カウント、物理角、同じ開口に対応する Robot CAD 角と安全な閉位置を測ります。fit とは別の2開口以上を検証に使います。
+9. **開閉量を校正する。** 保存済みの HumanGripper モーター校正と With Camera の表示用閉・開角から開閉量を換算します。実測の開閉量を使う場合は Wizard に `--closed-cad-deg` を付け、fit と独立検証の値を入力します。
 10. **Calibration JSON を生成する。** Wizard が `table-recipe.json`、合格時の `calibration.json`、PNG と Rerun SDK がある環境では `.rrd` を保存します。再計算するには `human-gripper-calibrate --recipe … --output … --report-dir …` を使います。`mocopi-dataset human-gripper-check-calibration --calibration "$CALIBRATION"` で確認します。
 11. **絶対位置を独立検証する。** 装着を保った場合と握り方・手首姿勢・開閉・再装着や時間を変えた場合を、フィットに使わなかった Base 測点と姿勢で試します。`human-gripper-evaluate-rigidity` の結果を実機事前検証に渡します。[独立測定 JSON の作り方](human_gripper_calibration.md#机上方式の独立検証)
 12. **Cube の操作を収録する。** `CAPTURE_SETTINGS` に左エンコーダ設定を入れます。同一収録の冒頭に同じ固定指外角で Base 座標が既知の非共線な3点以上に触れ、その後に Cube を操作します。校正と同じ参照 ID を使います。

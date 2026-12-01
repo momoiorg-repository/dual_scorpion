@@ -110,6 +110,11 @@ def build(config, episodes, output, repo_id, *, resume=False):
                     if manifest is not None and manifest.get(field) != details.get(field):
                         raise ValueError(f"Cannot append episode with different {field}")
                 if manifest is not None:
+                    existing_angles = manifest.get(
+                        "gripper_angle_source", dict.fromkeys(manifest["active_sides"], "measured")
+                    )
+                    if existing_angles != details["gripper_angle_source"]:
+                        raise ValueError("Cannot append episodes with different gripper angle sources")
                     manifest = {
                         **manifest,
                         "cameras": merge_camera_profiles(manifest.get("cameras"), details["cameras"]),

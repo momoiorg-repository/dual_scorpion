@@ -172,6 +172,41 @@ def _trial(camera_config, work):
     return raw, recipe, robot_world, source_tcp, base_tcp, base_table, check_points, check_axes
 
 
+def test_table_calibration_from_saved_encoder_endpoints(camera_config, tmp_path):
+    from telegrip.mocopi.dataset.gripper_calibration import map_gripper
+
+    _, recipe, *_ = _trial(camera_config, tmp_path)
+    view = tmp_path / "view.yaml"
+    bundle.write_new_json(
+        view,
+        {
+            "mujoco_model_sha256": cad.require_model(camera_config)["mjcf"]["sha256"],
+            "view_gripper_deg": {"left": {"closed": 0, "open": -10}, "right": {"closed": -45, "open": 0}},
+        },
+    )
+    motor = tmp_path / "motor.json"
+    bundle.write_new_json(
+        motor,
+        {
+            "HumanGripper_L": {"range_min": 1000, "range_max": 2000, "drive_mode": 0},
+            "HumanGripper_R": {"range_min": 1100, "range_max": 2100, "drive_mode": 1},
+        },
+    )
+    side = recipe["sides"]["left"]
+    for key in ("gripper", "human_closed_count", "robot_closed_cad_deg"):
+        side.pop(key)
+    side["encoder_endpoints"] = {"motor_calibration": motor.name, "view_mapping": view.name}
+    path, output = tmp_path / "recipe.json", tmp_path / "calibration.json"
+    bundle.write_new_json(path, recipe)
+    bundle.build_calibration(camera_config, path, output)
+    profile = bundle.load_calibration(output, camera_config)["sides"]["left"]
+    assert profile["angle_validation"]["physical_angle_verified"] is False
+    assert map_gripper(profile["gripper"], 1500) == (5, -5)
+    mapping, closed = table.encoder_gripper(camera_config, "right", motor, view)
+    assert closed == 2100 and map_gripper(mapping, closed) == (0, -45)
+    assert map_gripper(mapping, 1100) == (45, 0)
+
+
 def test_table_contact_calibration_through_five_modes(camera_config, tmp_path):
     pytest.importorskip("mujoco")
     pytest.importorskip("av")
