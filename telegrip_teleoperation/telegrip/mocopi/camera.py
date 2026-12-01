@@ -35,6 +35,21 @@ def camera_list():
     return found
 
 
+def _capture_device_hint(device):
+    from lerobot.cameras.v4l2 import describe_camera, list_cameras
+
+    try:
+        selected = describe_camera(device)
+    except (OSError, ValueError):
+        return ""
+    if selected["capture"]:
+        return ""
+    for candidate in list_cameras(with_modes=False):
+        if candidate["physical_id"] == selected["physical_id"]:
+            return f"\n同じカメラの映像取得用デバイス: --camera {candidate['device']}"
+    return ""
+
+
 def output_camera_size(config):
     from lerobot.cameras.utils import clockwise_camera_rotation, rotated_camera_dimensions
 
@@ -117,7 +132,7 @@ class UvcCamera:
                 raise ValueError(f"Requested FOURCC {config['fourcc']} but negotiated {actual}")
         except Exception as exc:
             self.close()
-            raise RuntimeError(f"Cannot open {device}: {exc}") from exc
+            raise RuntimeError(f"Cannot open {device}: {exc}{_capture_device_hint(device)}") from exc
 
     def read(self):
         started = time.monotonic()

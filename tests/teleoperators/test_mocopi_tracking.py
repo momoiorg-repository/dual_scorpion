@@ -5,6 +5,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -34,12 +35,30 @@ def test_camera_selection_reaches_opencv_without_changing_yaml(device, monkeypat
     configs = []
 
     class CameraStub:
+        thread = None
+
         def __init__(self, config):
             configs.append(config)
+            self.config = config
+            self.videocapture = self
             self.is_connected = False
 
-        def connect(self):
+        def connect(self, warmup=True):
+            assert not warmup
             self.is_connected = True
+
+        def read_timed(self, after_sequence, timeout_s):
+            assert after_sequence == 0
+            assert timeout_s > 0
+            return 0, 1, np.zeros((self.config.height, self.config.width, 3), dtype=np.uint8)
+
+        def get(self, prop):
+            return {
+                cv2.CAP_PROP_FOURCC: cv2.VideoWriter_fourcc(*self.config.fourcc),
+                cv2.CAP_PROP_FPS: self.config.fps,
+                cv2.CAP_PROP_FRAME_WIDTH: self.config.width,
+                cv2.CAP_PROP_FRAME_HEIGHT: self.config.height,
+            }[prop]
 
         def disconnect(self):
             self.is_connected = False
@@ -74,25 +93,27 @@ def test_invalid_camera_selection_is_rejected(device):
 def test_camera_failure_suggests_capture_device_of_same_camera(monkeypatch):
     from telegrip.mocopi import camera as camera_module
 
+    from lerobot.cameras import v4l2
     from lerobot.cameras.opencv import camera_opencv
 
     class ClosedCamera:
         is_connected = False
+        thread = None
 
         def __init__(self, config):
             self.config = config
 
-        def connect(self):
+        def connect(self, warmup=True):
             raise ConnectionError("non-capture node")
 
     monkeypatch.setattr(camera_opencv, "OpenCVCamera", ClosedCamera)
+    monkeypatch.setattr(v4l2, "describe_camera", lambda _: {"capture": False, "physical_id": "usb/head"})
     monkeypatch.setattr(
-        camera_module,
-        "camera_list",
-        lambda: [
-            {"id": "/dev/video0", "name": "Internal webcam"},
-            {"id": "/dev/video2", "name": "C270 HD WEBCAM"},
-            {"id": "/dev/video3", "name": "C270 HD WEBCAM", "error": "cannot open"},
+        v4l2,
+        "list_cameras",
+        lambda **_: [
+            {"device": "/dev/video0", "physical_id": "usb/other", "name": "C270 HD WEBCAM"},
+            {"device": "/dev/video2", "physical_id": "usb/head", "name": "C270 HD WEBCAM"},
         ],
     )
     cfg = load_config(CONFIG, camera="/dev/video3")
