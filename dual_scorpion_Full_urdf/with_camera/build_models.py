@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 import trimesh
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, Vt
+from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdLux, UsdPhysics, Vt
 from scipy.spatial.transform import Rotation
 
 DIRECTORY = Path(__file__).resolve().parent
@@ -302,7 +302,9 @@ def write_sdf(robot, out):
 
 
 def usd_rotation(rotation):
-    x, y, z, w = rotation.as_quat(canonical=True)
+    quaternion = rotation.as_quat(canonical=True)
+    quaternion[np.abs(quaternion) < 1e-12] = 0.0
+    x, y, z, w = quaternion
     return Gf.Quatf(w, x, y, z)
 
 
@@ -518,8 +520,20 @@ def main():
         for source in sorted(path for path in output.rglob("*") if path.is_file()):
             relative = source.relative_to(output)
             destination = DIRECTORY / relative
-            if destination.is_file() and source.read_bytes() == destination.read_bytes():
-                continue
+            if destination.is_file():
+                if source.read_bytes() == destination.read_bytes():
+                    continue
+                if source.suffix in {".usd", ".usdc"}:
+                    # Crate serialization can vary across platforms for the same layer.
+                    try:
+                        existing = Sdf.Layer.FindOrOpen(str(destination))
+                    except Tf.ErrorException:
+                        existing = None
+                    if (
+                        existing
+                        and existing.ExportToString() == Sdf.Layer.FindOrOpen(str(source)).ExportToString()
+                    ):
+                        continue
             if args.check:
                 stale.append(str(relative))
             else:

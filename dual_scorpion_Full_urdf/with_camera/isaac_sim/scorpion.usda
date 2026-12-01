@@ -607,7 +607,7 @@ over "Scorpion"
         point3f physics:centerOfMass = (0.0066452543, 0, -0.000091415)
         float3 physics:diagonalInertia = (7.4034193e-7, 9.0006154e-7, 9.0944144e-7)
         float physics:mass = 0.0108514195
-        quatf physics:principalAxes = (0.9995897, 1.1730139e-14, -0.028642854, 4.3206113e-16)
+        quatf physics:principalAxes = (0.9995897, 0, -0.028642854, 0)
         bool physics:rigidBodyEnabled = 1
         quatf xformOp:orient = (0.688385, -0.14959706, 0.16163565, 0.6911011)
         double3 xformOp:translate = (0.1854035039652208, 0.16571802522086185, 0.18753621586708258)
@@ -1378,7 +1378,7 @@ over "Scorpion"
         point3f physics:centerOfMass = (0.0066452543, 0, -0.000091415)
         float3 physics:diagonalInertia = (7.4034193e-7, 9.0006154e-7, 9.0944144e-7)
         float physics:mass = 0.0108514195
-        quatf physics:principalAxes = (0.9995897, 1.1730139e-14, -0.028642854, 4.3206113e-16)
+        quatf physics:principalAxes = (0.9995897, 0, -0.028642854, 0)
         bool physics:rigidBodyEnabled = 1
         quatf xformOp:orient = (0.6911011, -0.16163565, 0.14959706, 0.688385)
         double3 xformOp:translate = (-0.1854035039652208, 0.16571802522086185, 0.18753621586708263)

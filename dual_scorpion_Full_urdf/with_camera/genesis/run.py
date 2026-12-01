@@ -65,9 +65,9 @@ def run(args):
                 fixed=True,
                 merge_fixed_links=False,
                 recompute_inertia=False,
-                convexify=False,
+                # The URDF supplies separate convex collision pieces for each link.
+                convexify=True,
                 decimate=False,
-                watertighten=None,
             ),
             material=material,
         )
