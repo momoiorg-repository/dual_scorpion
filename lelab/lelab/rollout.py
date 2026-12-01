@@ -302,8 +302,15 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
     # Mutex with teleop, recording and replay: they all drive the same serial bus.
     from . import record as _record, replay as _replay, teleoperate as _teleoperate
     from .calibrate import calibration_manager
+    from .mocopi_recording import active as mocopi_recording_active
 
     with follower_lock, _state_lock:
+        if mocopi_recording_active():
+            return {
+                "success": False,
+                "status_code": 409,
+                "message": "A Mocopi recording or camera test is currently active.",
+            }
         if calibration_manager.get_status().calibration_active:
             return {"success": False, "status_code": 409, "message": "Calibration is currently active."}
         if _teleoperate.teleoperation_busy():

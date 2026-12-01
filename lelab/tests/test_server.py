@@ -44,17 +44,23 @@ REQUIRED_PATHS = {
     "/setup-human-gripper",
     "/start-human-gripper-calibration",
     "/available-cameras",
+    "/mocopi-recording/cameras/devices",
+    "/mocopi-recording/cameras/test",
     "/hf-auth-status",
-    "/ws/joint-data",
 }
 
 
 def test_app_exposes_required_endpoints() -> None:
     from lelab.server import app
 
-    paths = {route.path for route in app.routes}
+    paths = set(app.openapi()["paths"])
     missing = REQUIRED_PATHS - paths
     assert not missing, f"missing routes: {missing}"
+
+
+def test_joint_data_websocket_accepts_client(client: TestClient) -> None:
+    with client.websocket_connect("/ws/joint-data"):
+        pass
 
 
 def test_shutdown_lets_an_active_recording_finalize(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -380,20 +386,26 @@ def test_windows_cameras_falls_back_when_pygrabber_unavailable(
     assert server._windows_cameras() == sentinel
 
 
-def test_v4l2_camera_name_reads_sysfs(monkeypatch: pytest.MonkeyPatch) -> None:
-    import io
-
+@pytest.mark.parametrize("name_present", [True, False])
+def test_linux_cameras_use_shared_v4l2_discovery(tmp_path, monkeypatch, name_present) -> None:
     from lelab import server
+    from lerobot.cameras import v4l2
 
-    monkeypatch.setattr("builtins.open", lambda *a, **k: io.StringIO("HD Pro Webcam C920\n"))
-    assert server._v4l2_camera_name(0) == "HD Pro Webcam C920"
-
-
-def test_v4l2_camera_name_returns_none_when_missing() -> None:
-    from lelab import server
-
-    # No such sysfs node (also the case on non-Linux): graceful None, not error.
-    assert server._v4l2_camera_name(999999) is None
+    dev, sysfs = tmp_path / "dev", tmp_path / "sys"
+    dev.mkdir()
+    for index in (0, 1):
+        (dev / f"video{index}").touch()
+    if name_present:
+        (sysfs / "video0").mkdir(parents=True)
+        (sysfs / "video0" / "name").write_text("HD Pro Webcam C920\n")
+    monkeypatch.setattr(v4l2, "DEV", dev)
+    monkeypatch.setattr(v4l2, "SYS", sysfs)
+    monkeypatch.setattr(Path, "is_char_device", lambda path: path.parent == dev)
+    monkeypatch.setattr(v4l2, "_query", lambda node: (node.name == "video0", "usb-test"))
+    cameras = server._linux_cameras()
+    assert [(camera["index"], camera["name"]) for camera in cameras] == [
+        (0, "HD Pro Webcam C920" if name_present else "video0")
+    ]
 
 
 def test_import_model_route_returns_record(client, monkeypatch) -> None:

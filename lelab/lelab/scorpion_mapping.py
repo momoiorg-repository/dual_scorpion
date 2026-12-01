@@ -62,8 +62,11 @@ def start_mapping_session(request: MappingStartRequest) -> dict:
     global mapping_active, _active_robot
     from . import record as _record, replay as _replay, rollout as _rollout, teleoperate as _teleop
     from .calibrate import calibration_manager
+    from .mocopi_recording import active as mocopi_recording_active
 
     with _teleop.follower_lock:
+        if mocopi_recording_active():
+            return {"success": False, "message": "A Mocopi recording or camera test is currently active."}
         if calibration_manager.get_status().calibration_active:
             return {"success": False, "message": "Calibration is currently active."}
         if _teleop.teleoperation_busy():

@@ -169,8 +169,11 @@ class CalibrationManager:
     def start_calibration(self, request: CalibrationRequest | HumanGripperSetupConfig) -> dict[str, Any]:
         """Start calibration while holding the same mutex as motor operations."""
         from . import record, replay, rollout, scorpion_mapping, teleoperate
+        from .mocopi_recording import active as mocopi_recording_active
 
         with follower_lock:
+            if mocopi_recording_active():
+                return {"success": False, "message": "A Mocopi recording or camera test is currently active."}
             if (
                 record.recording_active
                 or replay.replay_active

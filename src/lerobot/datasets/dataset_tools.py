@@ -52,7 +52,7 @@ from lerobot.utils.constants import ACTION, HF_LEROBOT_HOME, OBS_IMAGE, OBS_STAT
 from lerobot.utils.utils import flatten_dict
 
 from .aggregate import aggregate_datasets
-from .camera_profiles import compatible_camera_capture, dataset_camera_capture, save_camera_capture
+from .camera_profiles import dataset_camera_capture, save_camera_capture
 from .compute_stats import (
     aggregate_stats,
     compute_episode_stats,
@@ -308,7 +308,6 @@ def merge_datasets(
 
     repo_ids = [ds.repo_id for ds in datasets]
     roots = [ds.root for ds in datasets]
-    camera_profile = compatible_camera_capture(roots)
 
     aggregate_datasets(
         repo_ids=repo_ids,
@@ -318,8 +317,6 @@ def merge_datasets(
         concatenate_videos=concatenate_videos,
         concatenate_data=concatenate_data,
     )
-
-    save_camera_capture(output_dir, camera_profile)
 
     merged_dataset = LeRobotDataset(
         repo_id=output_repo_id,
@@ -424,6 +421,16 @@ def modify_features(
 
     if new_meta.video_keys:
         _copy_videos(dataset, new_meta, exclude_keys=video_keys_to_remove if video_keys_to_remove else None)
+
+    camera_capture = dataset_camera_capture(dataset.root)
+    if camera_capture is not None and (profiles := camera_capture["cameras"]) is not None:
+        camera_capture["cameras"] = {
+            name: profile
+            for name, profile in profiles.items()
+            if f"observation.images.{name}" in new_meta.video_keys
+            and f"observation.images.{name}" not in (add_features or {})
+        }
+    save_camera_capture(output_dir, camera_capture)
 
     new_dataset = LeRobotDataset(
         repo_id=repo_id,

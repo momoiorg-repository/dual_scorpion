@@ -9,7 +9,14 @@ from scipy.spatial.transform import Rotation
 from ..geometry import inverse
 from . import gripper_bundle as bundle
 from .gripper_calibration import BONES, errors, transforms
-from .session import Session, accessory_stream, camera_profiles, camera_streams, nearest_index
+from .session import (
+    Session,
+    accessory_stream,
+    camera_profiles,
+    camera_streams,
+    common_stream_end,
+    nearest_index,
+)
 
 
 def _intervals(stamps):
@@ -30,7 +37,7 @@ def camera_quality(stamps, grid, period, *, gap_s=None):
     max_gap = float(gaps[window].max(initial=0))
     limits = {"p95_s": 0.55 * period, "max_s": 0.8 * period, "gap_s": 1.8 * period, "duplicate_rate": 0.1}
     if gap_s is not None:
-        limits["gap_s"] = min(gap_s, limits["gap_s"])
+        limits["max_s"] = min(gap_s, limits["max_s"])
     stats = errors(np.abs(offsets))
     return {
         "absolute_offset_s": stats,
@@ -70,12 +77,12 @@ def sync_report(session, fps, start=None, end=None, *, max_gap_s=0.06):
     if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(max_gap_s) or max_gap_s <= 0:
         raise ValueError("Use 1..120 fps and a finite positive synchronization gap")
     start = session.camera_times[0] if start is None else start
-    end = session.camera_times[-1] if end is None else end
+    end = common_stream_end(session, max_gap_s) if end is None else end
     if (
         not np.isfinite([start, end]).all()
         or not session.camera_times[0] <= start < end <= session.camera_times[-1]
     ):
-        raise ValueError("Report interval must be within the head camera stream")
+        raise ValueError("Report interval must be within the primary camera stream")
     grid = start + np.arange(1 + int(np.floor((end - start) * fps + 1e-8))) / fps
     if len(grid) < 2:
         raise ValueError("Report requires at least two target timestamps")
@@ -102,7 +109,7 @@ def sync_report(session, fps, start=None, end=None, *, max_gap_s=0.06):
         frames = [row for row, keep in zip(rows, window, strict=True) if keep]
         nominal = profile.get("nominal_fps") or profile.get("fps") or fps
         measured = camera_measurements(stamps[window], frames, nominal, writer=profile.get("writer"))
-        quality = camera_quality(stamps, grid, 1 / fps)
+        quality = camera_quality(stamps, grid, 1 / fps, gap_s=max_gap_s)
         enough_fps = (measured["actual_fps"] or 0) >= 0.9 * max(fps, nominal)
         camera_stats[name] = {**measured, **quality, "passes": quality["passes"] and enough_fps}
     poses = {"mocopi": _motion_window(session.motion_times, grid, max_gap_s)}

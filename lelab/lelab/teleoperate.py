@@ -121,8 +121,11 @@ def handle_start_teleoperation(request: TeleoperateRequest, websocket_manager=No
 
     from . import record as _record, replay as _replay, rollout as _rollout, scorpion_mapping as _mapping
     from .calibrate import calibration_manager
+    from .mocopi_recording import active as mocopi_recording_active
 
     with follower_lock:
+        if mocopi_recording_active():
+            return {"success": False, "message": "A Mocopi recording or camera test is currently active."}
         if calibration_manager.get_status().calibration_active:
             return {"success": False, "message": "Calibration is currently active."}
         if teleoperation_busy():

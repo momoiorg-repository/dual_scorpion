@@ -21,6 +21,7 @@ import threading
 import time
 from typing import Any
 
+from lerobot.datasets.camera_profiles import dataset_camera_capture
 from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 from lerobot.utils.robot_utils import precise_sleep
 
@@ -79,9 +80,10 @@ def _episode_actions(repo_id: str, episode_index: int) -> tuple[list[dict[str, f
     """The episode's recorded actions as follower commands, and the dataset fps."""
     dataset_dir = episode_media.resolve_dataset_dir(repo_id)
     info = episode_media.read_info(dataset_dir)
-    if info.get("robot_type") == "dual_scorpion_kinematic" or any(
-        (dataset_dir / "meta" / name).is_file()
-        for name in ("human_gripper_dataset.json", "scorpion_simulation.json", "mocopi_dataset.json")
+    if (
+        info.get("robot_type") in ("dual_scorpion_kinematic", "human_mocopi")
+        or (dataset_dir / "meta/scorpion_simulation.json").is_file()
+        or dataset_camera_capture(dataset_dir) is not None
     ):
         raise ValueError("This dataset requires its own reviewed HumanGripper replay or simulation")
     names = info["features"]["action"]["names"]
@@ -101,8 +103,11 @@ def handle_start_replay(request: ReplayRequest, websocket_manager=None) -> dict[
         teleoperate as _teleoperate,
     )
     from .calibrate import calibration_manager
+    from .mocopi_recording import active as mocopi_recording_active
 
     with follower_lock:
+        if mocopi_recording_active():
+            return {"success": False, "message": "A Mocopi recording or camera test is currently active."}
         if calibration_manager.get_status().calibration_active:
             return {"success": False, "message": "Calibration is currently active."}
         if replay_active:

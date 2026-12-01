@@ -175,6 +175,23 @@ def camera_streams(session):
     }
 
 
+def common_stream_end(session, max_shortfall_s):
+    """Handle the last sampling phase without hiding an early loss of a stream."""
+    ends = {
+        session.camera_role: session.camera_times[-1],
+        "mocopi": session.motion_times[-1],
+        **{name: accessory_stream(session, name)[1][-1] for name in session.meta.get("accessories", {})},
+    }
+    if session.slam_times is not None:
+        ends["slam"] = session.slam_times[-1]
+    name = min(ends, key=ends.get)
+    end = ends[name]
+    shortfall = session.camera_times[-1] - end
+    if shortfall > max_shortfall_s:
+        raise ValueError(f"{name} ended {shortfall * 1000:.1f} ms before the primary camera")
+    return float(end)
+
+
 def aligned_segments(session, fps, max_sync_s, *, start_s=None, end_s=None):
     """Fixed-rate samples, split at gaps rather than silently compressing time."""
     if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(max_sync_s) or max_sync_s <= 0:

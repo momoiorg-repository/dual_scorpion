@@ -24,6 +24,7 @@ from .session import (
     accessory_stream as _stream,
     camera_profiles,
     camera_streams,
+    common_stream_end,
     nearest_index,
     pose_vectors,
 )
@@ -119,7 +120,7 @@ def synchronize(session, calibration, config, *, fps, gap, start=None, end=None,
         grippers[side] = _stream(session, name)
     cameras = camera_streams(session)
     start = float(session.camera_times[0] if start is None else start)
-    end = float(session.camera_times[-1] if end is None else end)
+    end = common_stream_end(session, gap) if end is None else float(end)
     if (
         not np.isfinite([start, end]).all()
         or not session.camera_times[0] <= start < end <= session.camera_times[-1]

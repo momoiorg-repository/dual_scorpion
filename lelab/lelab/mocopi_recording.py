@@ -344,12 +344,9 @@ def start(request: StartRequest):
                 model.update(reference_id="virtual", fake=False)
                 wrist_cameras = {}
             else:
-                from lerobot.cameras.v4l2 import resolve_camera_set
+                from telegrip.mocopi.camera import recording_camera_specs
 
-                selected = resolve_camera_set(
-                    {"head": cam, **{f"wrist_{side}": spec for side, spec in wrist_cameras.items()}},
-                    fake=request.fake,
-                )
+                selected = recording_camera_specs(cam, wrist_cameras, fake=request.fake)
                 cam = selected.pop("head", cam)
                 wrist_cameras = {role.removeprefix("wrist_"): spec for role, spec in selected.items()}
             options = {

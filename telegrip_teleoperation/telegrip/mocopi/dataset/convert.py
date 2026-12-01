@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lerobot.datasets.camera_profiles import camera_compatibility
+from lerobot.datasets.camera_profiles import merge_camera_profiles
 
 from .session import (
     ACTION_NAMES,
@@ -16,6 +16,7 @@ from .session import (
     aligned_segments,
     camera_profiles,
     camera_streams,
+    common_stream_end,
     fused_pose_vectors,
     pose_vectors,
 )
@@ -27,6 +28,24 @@ def _sha256(path):
         for block in iter(lambda: file.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _align(session, fps, max_sync_s, window):
+    start, end = window
+    if len(camera_profiles(session)) > 1:
+        from .gripper_quality import sync_report
+
+        end = common_stream_end(session, max_sync_s) if end is None else end
+        if not sync_report(session, fps, start, end, max_gap_s=max_sync_s)["passes"]:
+            raise ValueError(f"Incompatible camera timing in {session.root}")
+    else:
+        # Preserve legacy gap splitting while rejecting a camera below its declared capture rate.
+        profile = session.meta["camera"]
+        nominal = profile.get("nominal_fps") or profile.get("fps")
+        stamps = session.camera_times
+        if nominal and len(stamps) > 1 and (len(stamps) - 1) / (stamps[-1] - stamps[0]) < 0.9 * nominal:
+            raise ValueError(f"Camera capture rate is below the requested {nominal} FPS in {session.root}")
+    return aligned_segments(session, fps, max_sync_s, start_s=start, end_s=end)
 
 
 def convert_sessions(
@@ -55,44 +74,46 @@ def convert_sessions(
     root = Path(output)
     if root.exists():
         raise FileExistsError(f"Dataset output already exists: {root}")
-    sessions = [Session(path) for path in inputs]
-    if any(session.meta.get("gripper_recorded") for session in sessions):
-        raise ValueError("Use human-gripper-build for sessions with encoder data")
-    sources = {session.meta["source"] for session in sessions}
+    if windows is not None and len(windows) != len(inputs):
+        raise ValueError("Give one synchronization window per input session")
+    cameras = None
+    sources, head_sources, references, calibrations, primary_roles = set(), set(), set(), set(), set()
+    has_segments = False
+    # Validate one raw session at a time. A large batch keeps only camera profiles and input windows.
+    plans = list(zip(inputs, windows if windows is not None else [(None, None)] * len(inputs), strict=True))
+    for path, window in plans:
+        session = Session(path)
+        if session.meta.get("gripper_recorded"):
+            raise ValueError("Use human-gripper-build for sessions with encoder data")
+        sources.add(session.meta["source"])
+        head_sources.add(session.meta["head_pose_source"])
+        references.add(session.meta["mocopi"].get("reference_id"))
+        calibrations.add(session.meta.get("head_calibration_sha256"))
+        primary_roles.add(session.camera_role)
+        incoming = camera_profiles(session)
+        cameras = incoming if cameras is None else merge_camera_profiles(cameras, incoming)
+        segments, _ = _align(session, fps, max_sync_s, window)
+        has_segments |= any(len(segment) >= 2 for segment in segments)
+        del session, segments
     if len(sources) > 1 and not allow_mixed_sources:
         raise ValueError("Refusing to mix fake and real sessions without --allow-mixed-sources")
-    head_sources = {session.meta["head_pose_source"] for session in sessions}
     if len(head_sources) != 1:
         raise ValueError("Cannot mix mocopi and SLAM head coordinate frames in one dataset")
     head_source = head_sources.pop()
-    if len(sessions) > 1 and not allow_unverified_reference:
-        references = {session.meta["mocopi"].get("reference_id") for session in sessions}
+    if len(inputs) > 1 and not allow_unverified_reference:
         if None in references or len(references) != 1:
             raise ValueError(
                 "Multiple sessions require the same --reference-id, or --allow-unverified-reference"
             )
-        if (
-            head_source == "slam"
-            and len({session.meta["head_calibration_sha256"] for session in sessions}) != 1
-        ):
+        if head_source == "slam" and len(calibrations) != 1:
             raise ValueError(
                 "SLAM sessions use different head calibrations; review references before combining"
             )
-    cameras = camera_profiles(sessions[0])
-    if any(camera_compatibility(camera_profiles(s)) != camera_compatibility(cameras) for s in sessions[1:]):
-        raise ValueError("All sessions must have compatible camera roles, modes, rotation and identity")
+    if len(primary_roles) != 1:
+        raise ValueError("Sessions must use the same primary camera role")
     if any(min(p["width"], p["height"]) <= 0 or p["width"] % 2 or p["height"] % 2 for p in cameras.values()):
         raise ValueError("Video width/height must be positive even numbers")
-    plans = []
-    for idx, session in enumerate(sessions):
-        start, end = windows[idx] if windows else (None, None)
-        if len(cameras) > 1:
-            from .gripper_quality import sync_report
-
-            if not sync_report(session, fps, start, end, max_gap_s=max_sync_s)["passes"]:
-                raise ValueError(f"Incompatible camera timing in {session.root}")
-        plans.append((session, *aligned_segments(session, fps, max_sync_s, start_s=start, end_s=end)))
-    if not any(len(segment) >= 2 for _, segments, _ in plans for segment in segments):
+    if not has_segments:
         raise ValueError("No synchronized segments with at least two samples")
     features = {
         **{
@@ -148,7 +169,7 @@ def convert_sessions(
         "slam_camera_translation_unit": "unscaled_slam_map_units" if head_source == "slam" else None,
         "coordinate_reference_policy": (
             "single_session"
-            if len(sessions) == 1
+            if len(inputs) == 1
             else "unverified_override"
             if allow_unverified_reference
             else "operator_declared_matching_reference_id"
@@ -163,10 +184,12 @@ def convert_sessions(
         "episodes": [],
         "sessions": [],
         "cameras": cameras,
-        "camera_role": sessions[0].camera_role,
+        "camera_role": primary_roles.pop(),
     }
     try:
-        for session, segments, quality in plans:
+        for path, window in plans:
+            session = Session(path)
+            segments, quality = _align(session, fps, max_sync_s, window)
             streams = camera_streams(session)
             session_id = len(manifest["sessions"])
             manifest["sessions"].append(

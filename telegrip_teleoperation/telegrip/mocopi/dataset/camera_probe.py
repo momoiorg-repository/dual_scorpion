@@ -3,7 +3,7 @@
 import base64
 import time
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
+from threading import Barrier, BrokenBarrierError, Lock
 
 import numpy as np
 
@@ -27,20 +27,32 @@ def preview_jpeg(image):
 
 def run_camera_test(cameras, duration_s, dataset_fps, *, fake=False, publish=lambda _: None):
     """A test never opens robot or Mocopi connections and creates no episode files."""
+    if not cameras:
+        raise ValueError("Enable at least one camera")
     guard = Lock()
     latest = {}
     timelines = {}
     state = {role: {"connected": False, "status": "opening"} for role in cameras}
     images = {}
+    start = 0.0
+
+    def start_clock():
+        nonlocal start
+        start = time.monotonic()
+
+    ready = Barrier(len(cameras), action=start_clock, timeout=10)
 
     def capture(role, config):
         camera = None
         try:
             camera = FakeCamera(config) if fake else UvcCamera(config, require_format=False)
-            began = time.monotonic()
+            ready.wait()
+            end = start + duration_s
             stamps, rows = [], []
-            while time.monotonic() - began < duration_s:
+            while time.monotonic() < end:
                 stamp, frame = camera.read()
+                if not start <= stamp <= end:
+                    continue
                 stamps.append(stamp)
                 rows.append(camera.last_metrics.copy())
                 with guard:
@@ -77,8 +89,14 @@ def run_camera_test(cameras, duration_s, dataset_fps, *, fake=False, publish=lam
                     "check_bandwidth": not fake and len(cameras) > 1 and actual_fps < 0.9 * target,
                 }
         except Exception as exc:
+            ready.abort()
             with guard:
-                state[role] = {"connected": False, "status": "error", "error": str(exc), "passes": False}
+                error = (
+                    "The selected cameras did not all open for the test"
+                    if isinstance(exc, BrokenBarrierError)
+                    else str(exc)
+                )
+                state[role] = {"connected": False, "status": "error", "error": error, "passes": False}
         finally:
             if camera is not None:
                 camera.close()
@@ -100,8 +118,8 @@ def run_camera_test(cameras, duration_s, dataset_fps, *, fake=False, publish=lam
         latest_first_frame = max(stamps[0] for stamps in timelines.values())
         end = min(stamps[-1] for stamps in timelines.values())
         primary = timelines[next(iter(cameras))]
-        start = camera_grid_start(primary, latest_first_frame) if latest_first_frame <= end else end
-        grid = start + np.arange(max(0, int((end - start) * dataset_fps) + 1)) / dataset_fps
+        start_grid = camera_grid_start(primary, latest_first_frame) if latest_first_frame <= end else end
+        grid = start_grid + np.arange(max(0, int((end - start_grid) * dataset_fps) + 1)) / dataset_fps
         if len(grid) >= 2:
             for role, stamps in timelines.items():
                 sync = camera_quality(stamps, grid, 1 / dataset_fps)

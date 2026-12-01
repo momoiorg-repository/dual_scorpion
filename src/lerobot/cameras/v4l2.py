@@ -54,13 +54,20 @@ def describe_camera(device: str | int) -> dict:
     root = (SYS / node.name / "device").resolve()
     physical = next((parent for parent in (root, *root.parents) if (parent / "idVendor").is_file()), None)
     identity = str(physical) if physical else (bus or str(root))
+    name = _read(SYS / node.name / "name") or node.name
+    hardware_id = (
+        "/".join(_read(physical / key) or "" for key in ("idVendor", "idProduct", "serial"))
+        if physical
+        else name
+    )
     return {
         "node": str(node),
         "device": aliases[0] if aliases else str(node),
         "aliases": aliases,
         "index": int(node.name.removeprefix("video")),
-        "name": _read(SYS / node.name / "name") or node.name,
+        "name": name,
         "physical_id": identity,
+        "hardware_id": hardware_id,
         "capture": capture,
         "available": capture,
     }
@@ -75,7 +82,13 @@ def resolve_camera_set(cameras: dict[str, dict], *, fake: bool = False) -> dict[
             continue
         device = camera.get("device")
         if fake:
-            selected[role] = {**camera, "device": device or f"fake:{role}", "physical_id": f"fake:{role}"}
+            selected[role] = {
+                **camera,
+                "device": device or f"fake:{role}",
+                "physical_id": f"fake:{role}",
+                "hardware_id": None,
+                "device_name": None,
+            }
             continue
         if device is None or str(device).strip() == "":
             raise ValueError(f"{role}: select a camera device")
@@ -86,7 +99,14 @@ def resolve_camera_set(cameras: dict[str, dict], *, fake: bool = False) -> dict[
         if not info["capture"]:
             raise ValueError(f"{role}: {device} is not a video capture endpoint")
         physical = info["physical_id"]
-        if camera.get("physical_id") and camera["physical_id"] != physical:
+        if any(
+            camera.get(key) and camera[key] != value
+            for key, value in (
+                ("physical_id", physical),
+                ("hardware_id", info.get("hardware_id")),
+                ("device_name", info["name"]),
+            )
+        ):
             raise ValueError(
                 f"{role}: the configured path now points to a different camera; select and test it again"
             )
@@ -97,6 +117,7 @@ def resolve_camera_set(cameras: dict[str, dict], *, fake: bool = False) -> dict[
             **camera,
             "device": str(device) if str(device).startswith("/dev/v4l/") else info["device"],
             "physical_id": physical,
+            "hardware_id": info.get("hardware_id"),
             "device_name": info["name"],
         }
     if not selected:

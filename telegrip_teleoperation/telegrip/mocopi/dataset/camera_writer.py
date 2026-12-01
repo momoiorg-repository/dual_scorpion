@@ -1,9 +1,13 @@
 """Bounded per-camera JPEG queue shared by primary and accessory capture."""
 
 import json
+import math
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from numbers import Integral
+
+import numpy as np
 
 
 def write_json_line(file, row):
@@ -20,6 +24,9 @@ class CameraWriter:
         self.max_queue = 0
         self.max_bytes = 0
         self.saturated = False
+        self.frames = 0
+        self.last_stamp = -math.inf
+        self.last_frame_id = None
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"{name}-jpeg")
 
     def __enter__(self):
@@ -55,6 +62,44 @@ class CameraWriter:
         self.queued_bytes += size
         self.max_queue = max(self.max_queue, len(self.pending))
         self.max_bytes = max(self.max_bytes, self.queued_bytes)
+
+    def record_frame(self, source, *, origin, earliest, directory, shape, stop):
+        """Read on the acquisition thread and submit one validated frame for storage."""
+        stamp, image = source.read()
+        if not math.isfinite(stamp):
+            raise ValueError(f"{self.name}: camera timestamp is not finite")
+        if stop.is_set() or stamp < earliest:
+            return
+        if stamp <= self.last_stamp:
+            raise ValueError(f"{self.name}: camera timestamps must increase")
+        if image.shape != shape or image.dtype != np.uint8:
+            raise ValueError(f"{self.name}: expected uint8 BGR {shape}, got {image.dtype} {image.shape}")
+        frame_id = getattr(source, "last_frame_id", self.frames)
+        if (
+            not isinstance(frame_id, Integral)
+            or frame_id < 0
+            or (self.last_frame_id is not None and frame_id <= self.last_frame_id)
+        ):
+            raise ValueError(f"{self.name}: camera frame IDs must increase")
+        metrics = dict(getattr(source, "last_metrics", {}))
+        if "skipped_frames" in metrics:
+            # Open cameras keep producing frames between episodes.
+            metrics["skipped_frames"] = frame_id - self.last_frame_id - 1 if self.frames else 0
+            if not self.frames:
+                metrics["sampled_content_repeat"] = False
+        row = {
+            **metrics,
+            "file": f"{directory}/{self.frames:08d}.jpg",
+            "timestamp_s": stamp - origin,
+            "frame_id": int(frame_id),
+        }
+        try:
+            self.submit(row, image, getattr(source, "last_jpeg", None))
+        finally:
+            if reporter := getattr(source, "report_writer_stats", None):
+                reporter(self.stats())
+        self.frames += 1
+        self.last_stamp, self.last_frame_id = stamp, frame_id
 
     def stats(self):
         return {

@@ -6,7 +6,7 @@ import CameraCaptureFields, { type CameraMode } from "./CameraCaptureFields";
 type Api = <T,>(path: string, body?: unknown) => Promise<T>;
 type Device = {
   device: string; node: string; aliases: string[]; index: number;
-  name: string; physical_id: string; capture: boolean; modes?: CameraMode[];
+  name: string; physical_id: string; hardware_id: string; capture: boolean; modes?: CameraMode[];
 };
 type Configurations = Record<ManagedCameraRole, ManagedCamera>;
 type Catalog = {
@@ -52,6 +52,13 @@ function matchDevice(device: string | number, catalog: Device[]) {
   return catalog.find(item => String(device) === String(item.index) || device === item.node || item.aliases.includes(String(device)));
 }
 
+function cameraBinding(camera?: Device) {
+  return {
+    physical_id: camera?.physical_id,
+    hardware_id: camera?.hardware_id,
+  };
+}
+
 export default function MocopiCameraSettings({ api, cameras, change, seed, fake, fps, onBusy }: {
   api: Api; cameras: Configurations; change: (role: ManagedCameraRole, camera: ManagedCamera) => void;
   seed: (defaults: Partial<Configurations>, overwrite: boolean) => void;
@@ -78,7 +85,7 @@ export default function MocopiCameraSettings({ api, cameras, change, seed, fake,
           : [];
         const identity = matching.length === 1 ? matching[0] : matchDevice(spec.device ?? "", result.devices);
         const { preferred_device_name, ...defaults } = spec;
-        return [[role, { ...defaults, device: identity?.capture ? identity.device : spec.device ?? "" }]];
+        return [[role, { ...defaults, device: identity?.capture ? identity.device : spec.device ?? "", ...cameraBinding(identity) }]];
       }));
       seed(resolved, overwrite);
     } catch (e) { setError((e as Error).message); }
@@ -88,16 +95,21 @@ export default function MocopiCameraSettings({ api, cameras, change, seed, fake,
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
+    let timer: number;
     const poll = async () => {
       try {
         const next = await api<Job>("/mocopi-recording/jobs/" + id);
-        if (!cancelled) setJob(next);
-        if (next.status !== "running") window.clearInterval(timer);
-      } catch (e) { if (!cancelled) setError((e as Error).message); }
+        if (cancelled) return;
+        setJob(next);
+        setError("");
+        if (next.status !== "running") return;
+      } catch (e) {
+        if (!cancelled) setError((e as Error).message);
+      }
+      if (!cancelled) timer = window.setTimeout(poll, 400);
     };
-    const timer = window.setInterval(poll, 400);
     void poll();
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, [api, id]);
 
   async function test(role?: ManagedCameraRole) {
@@ -126,6 +138,10 @@ export default function MocopiCameraSettings({ api, cameras, change, seed, fake,
     {roles.map(role => {
       const camera = cameras[role];
       const device = matchDevice(camera.device, catalog.devices);
+      const changedDevice = !fake && device && (
+        (camera.physical_id && camera.physical_id !== device.physical_id) ||
+        (camera.hardware_id && camera.hardware_id !== device.hardware_id)
+      );
       const pathList = "physical-cameras-" + role;
       return <div key={role} className="space-y-2 rounded-md border p-3">
         <label className="flex gap-2 text-sm font-medium">
@@ -135,7 +151,11 @@ export default function MocopiCameraSettings({ api, cameras, change, seed, fake,
         {camera.enabled && <>
           <label className="grid gap-1 text-xs">Device path
             <input className={input} list={pathList} disabled={busy} value={camera.device}
-              onChange={e => change(role, { ...camera, device: e.target.value })} />
+              onChange={e => {
+                const path = e.target.value;
+                const selected = matchDevice(path, catalog.devices);
+                change(role, { ...camera, device: path, ...cameraBinding(selected) });
+              }} />
           </label>
           <datalist id={pathList}>{catalog.devices.filter(item => item.capture).flatMap(item =>
             [...new Set([item.device, ...item.aliases, item.node])].map(path => <option key={path} value={path}>{item.name}</option>)
@@ -143,6 +163,7 @@ export default function MocopiCameraSettings({ api, cameras, change, seed, fake,
           {device && <p className={device.capture ? "text-xs text-muted-foreground" : "text-xs text-red-500"}>
             {device.name} · {device.node}{!device.capture && " · metadata endpoint"}
           </p>}
+          {changedDevice && <p role="alert" className="text-xs text-red-500">The saved path now points to a different camera. Select it again after checking the device.</p>}
           <label className="grid gap-1 text-xs">Camera name
             <input className={input} disabled={busy} value={camera.name} onChange={e => change(role, { ...camera, name: e.target.value })} />
           </label>

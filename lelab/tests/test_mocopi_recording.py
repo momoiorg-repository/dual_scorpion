@@ -28,6 +28,63 @@ def test_settings_validation_and_missing_session(tmp_path, monkeypatch):
     assert client.post("/mocopi-recording/start", json={**request, "fake": True}).status_code == 400
 
 
+def test_camera_test_and_robot_operations_share_device_ownership(tmp_path, monkeypatch):
+    import time
+    from threading import Event
+
+    from telegrip.mocopi.dataset import camera_probe
+
+    from lelab import (
+        calibrate,
+        mocopi_recording as lab,
+        record,
+        replay,
+        rollout,
+        scorpion_mapping,
+        teleoperate,
+    )
+
+    started, release = Event(), Event()
+
+    def measure(*_args, **_kwargs):
+        started.set()
+        assert release.wait(4)
+        return {"passes": True}
+
+    monkeypatch.setattr(lab, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(lab, "_jobs", {})
+    monkeypatch.setattr(camera_probe, "run_camera_test", measure)
+    app = FastAPI()
+    app.include_router(lab.router)
+    client = TestClient(app)
+    url = "/mocopi-recording/cameras/test"
+    body = {"fake": True, "cameras": {"head": {"device": "mock"}}}
+    with monkeypatch.context() as busy:
+        busy.setattr(record, "recording_active", True)
+        assert client.post(url, json=body).status_code == 400
+
+    job = client.post(url, json=body)
+    assert job.status_code == 200
+    try:
+        assert started.wait(2)
+        assert client.post(url, json=body).status_code == 400
+        results = [
+            record.handle_start_recording(None),
+            replay.handle_start_replay(None),
+            rollout.handle_start_inference(None),
+            scorpion_mapping.start_mapping_session(None),
+            teleoperate.handle_start_teleoperation(None),
+            calibrate.calibration_manager.start_calibration(None),
+        ]
+        assert all(not result["success"] and "camera test" in result["message"] for result in results)
+    finally:
+        release.set()
+        deadline = time.monotonic() + 2
+        while lab.active() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert not lab.active()
+
+
 def test_upload_managed_dataset_uses_existing_hub_adapter(tmp_path, monkeypatch):
     import lerobot.datasets
     from lelab import record

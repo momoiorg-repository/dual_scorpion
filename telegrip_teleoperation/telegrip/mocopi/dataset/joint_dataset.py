@@ -198,7 +198,7 @@ def export_joint_dataset(
         raise ValueError("Refusing to mix synthetic and real human recordings in a joint dataset")
     retarget_validation = validate_retargeting(source_root, plans)
 
-    image_shape = tuple(source.meta.features["observation.images.head"]["shape"])
+    camera_keys = [key for key in source.meta.video_keys if key.startswith("observation.images.")]
     state_names = source.meta.features["observation.state"]["names"]
     capture_features = {
         name: feature
@@ -206,10 +206,13 @@ def export_joint_dataset(
         if name.startswith("observation.capture.")
     }
     features = {
-        "observation.images.head": {
-            "dtype": "video",
-            "shape": image_shape,
-            "names": ["channels", "height", "width"],
+        **{
+            key: {
+                "dtype": "video",
+                "shape": tuple(source.meta.features[key]["shape"]),
+                "names": ["channels", "height", "width"],
+            }
+            for key in camera_keys
         },
         "observation.state": {"dtype": "float32", "shape": (len(JOINT_NAMES),), "names": JOINT_NAMES},
         "action": {"dtype": "float32", "shape": (len(JOINT_NAMES),), "names": JOINT_NAMES},
@@ -284,7 +287,9 @@ def export_joint_dataset(
         ),
         "action_semantics": "next-frame 7DoF arm joint target from the validated simulation plan; no gripper",
         "human_action_semantics": "human dataset action remains the next measured WRIST/L and WRIST/R pose",
-        "image_semantics": "human head camera at the plan source frame, not a robot camera",
+        "image_semantics": "physical demonstration cameras at each plan source frame",
+        "camera_role": manifest.get("camera_role", "head"),
+        **({"cameras": manifest["cameras"]} if "cameras" in manifest else {}),
         "timestamp_semantics": "LeRobot timestamp is the nominal plan grid; source capture times are preserved",
         "fps": source.fps,
         "gripper_recorded": False,
@@ -372,7 +377,7 @@ def export_joint_dataset(
                 destination.add_frame(
                     {
                         "task": cached["task"],
-                        "observation.images.head": cached["observation.images.head"].numpy(),
+                        **{key: cached[key].numpy() for key in camera_keys},
                         "observation.state": _joint_vector(frame),
                         "action": _joint_vector(following),
                         "observation.mocopi.state": cached["observation.state"].numpy(),

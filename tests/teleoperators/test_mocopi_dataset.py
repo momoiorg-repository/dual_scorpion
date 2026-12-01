@@ -184,7 +184,8 @@ def test_dataset_editor_selection_creates_trimmed_dataset(tmp_path):
     assert report["status"] == "ok", report
 
 
-def test_build_robot_dataset_end_to_end(tmp_path):
+@pytest.mark.parametrize("wrist_only", [False, True])
+def test_build_robot_dataset_end_to_end(tmp_path, wrist_only):
     pytest.importorskip("cv2")
     pytest.importorskip("mujoco")
     dataset_type = pytest.importorskip("lerobot.datasets.lerobot_dataset").LeRobotDataset
@@ -194,6 +195,12 @@ def test_build_robot_dataset_end_to_end(tmp_path):
 
     cfg = load_config(CONFIG)
     cfg["camera"].update(width=96, height=64, fps=20)
+    if wrist_only:
+        cfg["wrist_cameras"] = {
+            "left": {**cfg["camera"], "device": "fake-left", "rotation": 90},
+            "right": {**cfg["camera"], "device": "fake-right"},
+        }
+        cfg["camera"]["enabled"] = False
     raw = tmp_path / "robot-pipeline-raw"
     capture_session(cfg, raw, 0.45, "move cup", fake=True)
     source = tmp_path / "robot-pipeline-human"
@@ -223,6 +230,11 @@ def test_build_robot_dataset_end_to_end(tmp_path):
     )
     dataset = dataset_type("local/robot-pipeline-robot", root=output, video_backend="pyav")
     row = dataset[0]
+    if wrist_only:
+        assert result["camera_role"] == "wrist_left"
+        assert row["observation.images.wrist_left"].shape == (3, 96, 64)
+        assert row["observation.images.wrist_right"].shape == (3, 64, 96)
+        assert "observation.images.head" not in dataset.meta.features
     assert row["observation.state"].shape == (14,)
     assert row["observation.robot.tcp_pose"].shape == (14,)
     assert row["observation.robot.target_pose"].shape == (14,)

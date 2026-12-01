@@ -9,9 +9,7 @@ from threading import Event, Lock, Thread
 import numpy as np
 import yaml
 
-from lerobot.cameras.v4l2 import resolve_camera_set
-
-from ..camera import UvcCamera
+from ..camera import UvcCamera, recording_camera_specs
 from ..full_mujoco import SUFFIX, FullMujocoSimulation
 from ..receiver import MocopiReceiver
 from ..runtime import TrackingGate
@@ -20,7 +18,7 @@ from .camera_probe import preview_jpeg
 from .capture import FakeCamera, FakeMocopi, capture_session
 from .contact_ik import contact_details, set_angles
 from .gripper_calibration import map_gripper
-from .gripper_capture import GripperEncoder
+from .gripper_capture import open_gripper_sources
 
 
 class _Read:
@@ -103,12 +101,7 @@ class RecordingSources:
             path = Path(s.accessories).resolve() if s.accessories else None
             options = yaml.safe_load(path.read_text()) if path else {}
             wrists = options.get("wrist_cameras", config.get("wrist_cameras", {}))
-            if not set(wrists) <= set(SUFFIX):
-                raise ValueError("Wrist camera side must be left or right")
-            cameras = resolve_camera_set(
-                {"head": config["camera"], **{f"wrist_{side}": spec for side, spec in wrists.items()}},
-                fake=s.fake,
-            )
+            cameras = recording_camera_specs(config["camera"], wrists, fake=s.fake)
             self.primary_role = next(iter(cameras))
             self.capture_config = {**config, "camera": cameras[self.primary_role]}
             for key, spec in cameras.items():
@@ -128,30 +121,15 @@ class RecordingSources:
                     raise ValueError(
                         "HumanGripper Fake capture uses injected calibrated sources in the offline tests"
                     )
-                active = (s.side,) if s.side else ("left", "right")
-                ports = [Path(options["grippers"][side]["port"]).resolve() for side in active]
-                if len(set(ports)) != len(ports):
-                    raise ValueError("Gripper controller ports must be distinct")
-                for side in active:
-                    spec = options["grippers"][side]
-                    profile = self.calibration["sides"][side]
-                    if any(spec[key] != profile[key] for key in ("sensor_id", "mount_id")):
-                        raise ValueError(f"{side} sensor or mount differs from the calibration")
-                    source = self._resource(
-                        GripperEncoder(side, spec, (path.parent / spec["motor_calibration"]).resolve())
-                    )
-                    if source.calibration_sha256 != profile["gripper"]["human_calibration_sha256"]:
-                        raise ValueError(f"{side} encoder calibration does not match")
-                    key = f"gripper_{side}"
-                    self.accessories[key] = (
-                        _Read(self, key, source),
-                        1 / 60,
-                        {
-                            **{k: spec[k] for k in ("sensor_id", "mount_id")},
-                            "calibration_sha256": source.calibration_sha256,
-                            "timestamp": "pc_monotonic_read_midpoint",
-                        },
-                    )
+                grippers = open_gripper_sources(
+                    options["grippers"],
+                    path,
+                    self.close_stack,
+                    sides=(s.side,) if s.side else tuple(SUFFIX),
+                    calibration=self.calibration,
+                )
+                for key, (source, period, metadata) in grippers.items():
+                    self.accessories[key] = (_Read(self, key, source), period, metadata)
             self.preview = Thread(target=self._run_preview, name="recording-preview", daemon=True)
             self.preview.start()
             return self

@@ -1,6 +1,8 @@
 """Offline camera acquisition, synchronization and v3 data checks."""
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 
@@ -66,6 +68,31 @@ def test_camera_discovery_rejects_metadata_and_duplicates(monkeypatch):
         )
     with pytest.raises(ValueError, match="different camera"):
         v4l2.resolve_camera_set({"head": {"device": "/dev/video0", "physical_id": "bus/old"}})
+
+
+def test_usb_replacement_on_the_same_port_is_detected(tmp_path, monkeypatch):
+    dev, sysfs = tmp_path / "dev", tmp_path / "sys"
+    usb = tmp_path / "usb-port"
+    dev.mkdir()
+    usb.mkdir()
+    node = dev / "video4"
+    node.touch()
+    (sysfs / node.name).mkdir(parents=True)
+    (sysfs / node.name / "device").symlink_to(usb, target_is_directory=True)
+    (sysfs / node.name / "name").write_text("Same UVC model")
+    (usb / "idVendor").write_text("046d")
+    (usb / "idProduct").write_text("0825")
+    (usb / "serial").write_text("serial-before")
+    monkeypatch.setattr(v4l2, "DEV", dev)
+    monkeypatch.setattr(v4l2, "SYS", sysfs)
+    monkeypatch.setattr(Path, "is_char_device", lambda path: path == node)
+    monkeypatch.setattr(v4l2, "_query", lambda _: (True, "usb-bus"))
+    first = v4l2.resolve_camera_set({"head": {"device": str(node)}})
+
+    (usb / "serial").write_text("serial-after")
+    assert v4l2.describe_camera(node)["physical_id"] == first["head"]["physical_id"]
+    with pytest.raises(ValueError, match="now points to a different camera"):
+        v4l2.resolve_camera_set(first)
 
 
 def test_list_modes_discards_repeated_intervals():
@@ -165,6 +192,139 @@ def test_camera_probe_rejects_15_fps_for_a_30_fps_dataset():
     assert report["cameras"]["wrist_left"]["actual_fps"] < 16
 
 
+def test_single_camera_conversion_enforces_requested_capture_rate(tmp_path):
+    from telegrip.mocopi.dataset.capture import capture_session
+    from telegrip.mocopi.dataset.convert import convert_sessions
+
+    cfg = load_config(ROOT / "config/mocopi/tracking.yaml")
+    cfg["camera"] = _spec("head", fps=15)
+    raw, output = tmp_path / "raw", tmp_path / "dataset"
+    metadata = capture_session(cfg, raw, 0.4, "Camera test", fake=True)
+    metadata["camera"]["nominal_fps"] = 30
+    (raw / "session.json").write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="requested 30 FPS"):
+        convert_sessions([raw], output, "local/slow-camera", fps=30)
+    assert not output.exists()
+
+
+def test_common_stream_end_accepts_sampling_phase_and_rejects_early_loss(monkeypatch):
+    from types import SimpleNamespace
+
+    from telegrip.mocopi.dataset import session
+
+    primary = np.arange(10) / 30
+    recording = SimpleNamespace(
+        camera_role="head",
+        camera_times=primary,
+        motion_times=primary,
+        slam_times=None,
+        meta={"accessories": {"wrist_left": {}}},
+    )
+    monkeypatch.setattr(session, "accessory_stream", lambda *_: ([], primary[:-1]))
+    assert session.common_stream_end(recording, 0.06) == primary[-2]
+    with pytest.raises(ValueError, match="wrist_left ended"):
+        session.common_stream_end(recording, 0.02)
+
+
+def test_camera_probe_waits_for_every_camera_before_sampling(monkeypatch):
+    from telegrip.mocopi.dataset import camera_probe
+
+    all_open = Event()
+
+    class SlowOpenCamera(FakeCamera):
+        def __init__(self, config):
+            super().__init__(config)
+            if config["name"] == "left":
+                time.sleep(0.12)
+                all_open.set()
+
+        def read(self):
+            assert all_open.is_set(), "test started while another camera was still opening"
+            return super().read()
+
+    monkeypatch.setattr(camera_probe, "FakeCamera", SlowOpenCamera)
+    report = run_camera_test({"head": _spec("head"), "wrist_left": _spec("left")}, 0.45, 30, fake=True)
+    assert report["passes"]
+
+
+def test_uvc_open_requires_a_frame_and_releases_failed_start(monkeypatch):
+    from telegrip.mocopi.camera import UvcCamera
+
+    from lerobot.cameras.opencv import camera_opencv
+
+    events = []
+
+    class OpenWithoutFrames:
+        def __init__(self, _config):
+            self.is_connected = False
+
+        def connect(self, *, warmup):
+            self.is_connected = True
+            events.append("open")
+
+        def read_timed(self, after_sequence, timeout_s):
+            assert after_sequence == 0 and timeout_s > 0
+            events.append("wait")
+            raise TimeoutError("No frames")
+
+        def disconnect(self):
+            events.append("close")
+            self.is_connected = False
+
+    monkeypatch.setattr(camera_opencv, "OpenCVCamera", OpenWithoutFrames)
+    with pytest.raises(RuntimeError, match="No frames"):
+        UvcCamera(_spec("fake"))
+    assert events == ["open", "wait", "close"]
+
+
+def test_wrist_acquisition_stops_before_the_head_writer_drains(tmp_path, monkeypatch):
+    from telegrip.mocopi.dataset.capture import capture_session
+
+    cfg = load_config(ROOT / "config/mocopi/tracking.yaml")
+    cfg["camera"] = _spec("head")
+    cfg["wrist_cameras"] = {"left": _spec("left")}
+    started_writing, wrist_wrote, stop, release = Event(), Event(), Event(), Event()
+    raw = tmp_path / "capture"
+    save = CameraWriter._save
+
+    def slow_head(writer, *args):
+        if writer.name == "head":
+            started_writing.set()
+            assert release.wait(3)
+        save(writer, *args)
+        if writer.name == "wrist_left":
+            wrist_wrote.set()
+
+    monkeypatch.setattr(CameraWriter, "_save", slow_head)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        capture = executor.submit(capture_session, cfg, raw, 1.0, "Camera test", fake=True, manual_stop=stop)
+        try:
+            assert started_writing.wait(2)
+            assert wrist_wrote.wait(2)
+            stop.set()
+            time.sleep(0.3)
+        finally:
+            release.set()
+        metadata = capture.result(timeout=4)
+
+    wrist = [json.loads(line) for line in (raw / "wrist_left.jsonl").read_text().splitlines()]
+    assert wrist[-1]["timestamp_s"] <= metadata["recording_end_s"]
+    assert metadata["recording_end_s"] - metadata["usable_end_s"] < 0.15
+    assert metadata["camera"]["capture_metrics"]["producer_skipped_frames"] == 0
+
+
+def test_named_camera_provenance_survives_a_legacy_merge(tmp_path):
+    roots = [tmp_path / name for name in ("old", "new", "replaced")]
+    for root, hardware_id in zip(roots, (None, "vendor/model/a", "vendor/model/b"), strict=True):
+        (root / "meta").mkdir(parents=True)
+        file = root / "meta/human_gripper_dataset.json"
+        info = {**_spec("head"), "physical_id": "usb-port", "device_name": "C270", "hardware_id": hardware_id}
+        file.write_text(json.dumps({"cameras": {"head": info}}))
+    assert compatible_camera_capture(roots[:2])["cameras"]["head"]["hardware_id"] == "vendor/model/a"
+    with pytest.raises(ValueError, match="matching camera profiles"):
+        compatible_camera_capture(roots)
+
+
 def test_managed_camera_disconnect_marks_episode_failed(tmp_path, monkeypatch):
     from telegrip.mocopi.dataset import recording_sources
 
@@ -207,6 +367,27 @@ def test_merge_rejects_rotation_even_when_the_image_shape_matches(tmp_path):
         file.write_text(json.dumps({"cameras": {"head": _spec("head", rotation)}}))
     with pytest.raises(ValueError, match="rotation"):
         compatible_camera_capture(roots)
+
+
+def test_direct_aggregation_checks_camera_provenance_before_writing(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from lerobot.datasets import aggregate
+
+    roots = [tmp_path / name for name in ("first", "second")]
+    for root, rotation in zip(roots, (0, 180), strict=True):
+        (root / "meta").mkdir(parents=True)
+        (root / "meta/mocopi_dataset.json").write_text(
+            json.dumps({"cameras": {"head": _spec("head", rotation)}})
+        )
+    monkeypatch.setattr(aggregate, "LeRobotDatasetMetadata", lambda _, root: SimpleNamespace(root=root))
+    monkeypatch.setattr(aggregate, "validate_all_metadata", lambda _: (30, "human_mocopi", {}))
+    output = tmp_path / "merged"
+    with pytest.raises(ValueError, match="rotation"):
+        aggregate.aggregate_datasets(
+            ["local/first", "local/second"], "local/merged", roots=roots, aggr_root=output
+        )
+    assert not output.exists()
 
 
 def test_human_gripper_keeps_sixteen_channels_and_rejects_changed_camera_on_resume(tmp_path):

@@ -16,7 +16,7 @@ from . import episode_batch, gripper_bundle as bundle, gripper_pipeline as pipel
 from .capture import set_usable_end
 from .convert import convert_sessions
 from .gripper_quality import sync_report
-from .session import Session, aligned_segments, camera_grid_start
+from .session import Session, aligned_segments, camera_grid_start, common_stream_end
 
 
 @dataclass
@@ -375,13 +375,7 @@ class EpisodeRecorder:
             row.update(trim_end_s=settings.trim_end_s, archived_end_s=archived_end_s)
         start = camera_grid_start(session.camera_times, self.task_start)
         # Fit the grid to the common end of all streams; interpolation still rejects interior gaps.
-        stream_ends = [session.camera_times[-1], session.motion_times[-1]]
-        stream_ends.extend(
-            pipeline._stream(session, name)[1][-1] for name in session.meta.get("accessories", {})
-        )
-        end = float(min(stream_ends))
-        if session.camera_times[-1] - end > 0.06:
-            raise ValueError("A stream ended early. Check the camera, tracking and encoders.")
+        end = common_stream_end(session, 0.06)
         if end - start < 2 / settings.fps:
             raise ValueError("Episode has fewer than three target timestamps")
         row.update(start_s=start, end_s=end, duration_s=end - start, frame_count=len(session.camera))
@@ -487,10 +481,12 @@ class EpisodeRecorder:
             )
         else:
             # The existing Human Pose converter already combines raw captures.
-            if self.dataset_root.exists():
-                raise ValueError("Mocopi dataset exists. Use a new Repo ID for a new export.")
+            from .verify import verify_dataset
+
             with episode_batch.dataset_lock(self.dataset_root) as root:
-                staged, previous = episode_batch.recover(root)
+                staged, _ = episode_batch.recover(root)
+                if root.exists():
+                    raise ValueError("Mocopi dataset exists. Use a new Repo ID for a new export.")
                 try:
                     convert_sessions(
                         [r["raw"] for r in rows],
@@ -500,7 +496,13 @@ class EpisodeRecorder:
                         max_sync_s=0.06,
                         windows=[(r["start_s"], r["end_s"]) for r in rows],
                     )
-                    episode_batch._publish(root, staged, previous)
+                    validation = verify_dataset(staged, sample_frames=2)
+                    if validation["status"] != "ok" or validation["episodes"] != len(rows):
+                        raise ValueError(
+                            f"Mocopi export verification failed: {', '.join(validation['errors']) or 'episode count mismatch'}"
+                        )
+                    # This export never replaces an existing dataset.
+                    staged.rename(root)
                 finally:
                     if staged.exists():
                         shutil.rmtree(staged)

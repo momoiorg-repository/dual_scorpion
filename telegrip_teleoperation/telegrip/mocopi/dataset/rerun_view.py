@@ -121,6 +121,7 @@ def log_dataset_to_rerun(
 
     root = Path(dataset_path).resolve()
     dataset, manifest = load_dataset(root)
+    image_key = "observation.images." + manifest.get("camera_role", "head")
     if episode is not None and (
         not isinstance(episode, int) or isinstance(episode, bool) or not 0 <= episode < dataset.num_episodes
     ):
@@ -210,7 +211,7 @@ def log_dataset_to_rerun(
             recording.set_time("episode", sequence=episode_index)
             recording.set_time("local_frame", sequence=local_frame)
 
-            recording.log("/camera/image", rr.Image(_image_rgb(row["observation.images.head"])))
+            recording.log("/camera/image", rr.Image(_image_rgb(row[image_key])))
 
             point_names = ("head", "left_shoulder", "left_elbow", "left_hand", "right_shoulder", "right_elbow", "right_hand")
             observation_positions = np.asarray([current[name]["position"] for name in names])
@@ -369,6 +370,7 @@ def log_robot_dataset_to_rerun(
     root = Path(dataset_path).resolve()
     manifest = json.loads((root / "meta" / "mocopi_joint_dataset.json").read_text(encoding="utf-8"))
     dataset = LeRobotDataset(manifest["repo_id"], root=root, video_backend="pyav")
+    image_key = "observation.images." + manifest.get("camera_role", "head")
     if episode is not None and (
         not isinstance(episode, int) or isinstance(episode, bool) or not 0 <= episode < dataset.num_episodes
     ):
@@ -420,7 +422,7 @@ def log_robot_dataset_to_rerun(
             recording.set_time("frame", sequence=global_index)
             recording.set_time("episode", sequence=episode_index)
             recording.set_time("local_frame", sequence=local_frame)
-            recording.log("/camera/image", rr.Image(_image_rgb(row["observation.images.head"])))
+            recording.log("/camera/image", rr.Image(_image_rgb(row[image_key])))
             target = _tcp_pair(row["observation.robot.target_pose"])
             actual = _tcp_pair(row["observation.robot.tcp_pose"])
             _log_hands(recording, rr, "/robot/target/points", target, (255, 90, 90), 0.012, "target")

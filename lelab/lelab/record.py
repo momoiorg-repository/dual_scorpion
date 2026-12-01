@@ -249,7 +249,7 @@ def handle_start_recording(request: RecordingRequest) -> dict[str, Any]:
 
     with follower_lock:
         if mocopi_recording_active():
-            return {"success": False, "message": "A Mocopi recording is currently active."}
+            return {"success": False, "message": "A Mocopi recording or camera test is currently active."}
         if calibration_manager.get_status().calibration_active:
             return {"success": False, "message": "Calibration is currently active."}
         if recording_active:

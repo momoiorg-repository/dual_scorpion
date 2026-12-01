@@ -6,7 +6,7 @@ import shutil
 from contextlib import contextmanager
 from pathlib import Path
 
-from lerobot.datasets.camera_profiles import camera_compatibility
+from lerobot.datasets.camera_profiles import merge_camera_profiles
 
 from . import gripper_bundle as bundle, gripper_pipeline as pipeline
 from .session import Session
@@ -109,13 +109,11 @@ def build(config, episodes, output, repo_id, *, resume=False):
                 ):
                     if manifest is not None and manifest.get(field) != details.get(field):
                         raise ValueError(f"Cannot append episode with different {field}")
-                if manifest is not None and (
-                    "cameras" not in manifest
-                    or camera_compatibility(manifest["cameras"]) != camera_compatibility(details["cameras"])
-                ):
-                    raise ValueError(
-                        "Cannot append without matching camera profiles (mode, rotation and identity)"
-                    )
+                if manifest is not None:
+                    manifest = {
+                        **manifest,
+                        "cameras": merge_camera_profiles(manifest.get("cameras"), details["cameras"]),
+                    }
                 if details["raw_mocopi_sha256"] in known:
                     continue
                 features, _, _ = pipeline.dataset_features(session, plan)

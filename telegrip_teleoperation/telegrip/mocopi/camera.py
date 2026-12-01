@@ -43,6 +43,17 @@ def output_camera_size(config):
     )
 
 
+def recording_camera_specs(head, wrists, *, fake=False):
+    from lerobot.cameras.v4l2 import resolve_camera_set
+
+    if not set(wrists) <= {"left", "right"}:
+        raise ValueError("Wrist camera keys must be left/right")
+    return resolve_camera_set(
+        {"head": head, **{f"wrist_{side}": wrists[side] for side in ("left", "right") if side in wrists}},
+        fake=fake,
+    )
+
+
 def camera_metadata(config):
     width, height = output_camera_size(config)
     return {
@@ -50,6 +61,7 @@ def camera_metadata(config):
         "name": config.get("name"),
         "device_name": config.get("device_name"),
         "physical_id": config.get("physical_id"),
+        "hardware_id": config.get("hardware_id"),
         "native_width": config["width"],
         "native_height": config["height"],
         "width": width,
@@ -84,9 +96,12 @@ class UvcCamera:
         self.last_frame_id = 0
         self.last_metrics = {}
         self._clock_offset = time.monotonic() - time.perf_counter()
+        self._read_timeout_s = max(0.5, 2.0 / config["fps"])
         self._last_signature = None
         try:
             self.camera.connect(warmup=False)
+            # An open descriptor alone does not mean a UVC stream is delivering frames.
+            self.camera.read_timed(0, max(2.0, self._read_timeout_s))
             driver = self.camera.videocapture
             fourcc = int(driver.get(cv2.CAP_PROP_FOURCC))
             actual = "".join(chr((fourcc >> (8 * idx)) & 0xFF) for idx in range(4)) if fourcc else None
@@ -106,7 +121,7 @@ class UvcCamera:
 
     def read(self):
         started = time.monotonic()
-        stamp, sequence, image = self.camera.read_timed(self.last_frame_id)
+        stamp, sequence, image = self.camera.read_timed(self.last_frame_id, self._read_timeout_s)
         signature = hashlib.blake2s(image[::16, ::16].tobytes(), digest_size=8).digest()
         self.last_metrics = {
             "read_duration_s": time.monotonic() - started,
@@ -118,7 +133,7 @@ class UvcCamera:
         return stamp + self._clock_offset, image
 
     def close(self):
-        if self.camera.is_connected:
+        if self.camera.is_connected or self.camera.thread is not None:
             self.camera.disconnect()
 
 

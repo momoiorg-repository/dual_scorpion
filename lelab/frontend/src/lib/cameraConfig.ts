@@ -179,6 +179,8 @@ export function recordingCameraWindows(
 export type ManagedCameraRole = "head" | "wrist_left" | "wrist_right";
 export interface ManagedCamera extends Pick<CameraRequest, "width" | "height" | "rotation"> {
   device: string | number;
+  physical_id?: string;
+  hardware_id?: string;
   name: string;
   enabled: boolean;
   fps: number;

@@ -236,6 +236,43 @@ def test_half_rate_camera_rejected_at_30_hz():
     assert quality["duplicate_rate"] > 0.4
 
 
+@pytest.mark.parametrize("recover_existing", [True, False])
+def test_mocopi_publish_protects_existing_data_and_rejects_bad_staging(
+    tmp_path, monkeypatch, recover_existing
+):
+    from telegrip.mocopi.dataset import recording, verify
+
+    config = load_config(ROOT / "config/mocopi/tracking.yaml")
+    settings = RecordingSettings("mocopi", "local/atomic", "Camera test", "test-world")
+    output = tmp_path / "dataset"
+    recorder = EpisodeRecorder(config, settings, tmp_path / "session", output)
+    recorder.doc["episodes"].append({"status": "accepted", "raw": "stub", "start_s": 0, "end_s": 1})
+    converted = []
+
+    def convert(_paths, staged, *_args, **_kwargs):
+        converted.append(staged)
+        staged.mkdir()
+        (staged / "bad").touch()
+
+    monkeypatch.setattr(recording, "convert_sessions", convert)
+    monkeypatch.setattr(
+        verify, "verify_dataset", lambda *_args, **_kwargs: {"status": "failed", "errors": ["failed video"]}
+    )
+    if recover_existing:
+        previous = output.with_name(".dataset.previous")
+        previous.mkdir()
+        (previous / "previously-verified").touch()
+        with pytest.raises(ValueError, match="dataset exists"):
+            recorder._export()
+        assert (output / "previously-verified").exists()
+        assert not converted
+    else:
+        with pytest.raises(ValueError, match="failed video"):
+            recorder._export()
+        assert not output.exists()
+        assert len(converted) == 1 and not converted[0].exists()
+
+
 def test_receive_detects_world_reset():
     from types import SimpleNamespace
 

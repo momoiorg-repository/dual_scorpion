@@ -2,14 +2,11 @@
 
 import hashlib
 import json
+import math
 import threading
 import time
-from contextlib import nullcontext
 from pathlib import Path
 
-import yaml
-
-from ..camera import UvcCamera
 from .camera_writer import CameraWriter
 from .gripper_calibration import SIDES
 
@@ -54,122 +51,112 @@ class GripperEncoder:
         self.bus.disconnect(disable_torque=False)
 
 
+def open_gripper_sources(settings, path, resources, *, sides=None, calibration=None):
+    """Open the selected encoders and register their ownership with the caller."""
+    sides = tuple(settings) if sides is None else sides
+    if not sides or not set(sides) <= set(SIDES):
+        raise ValueError("Specify the active standalone left and/or right gripper encoders")
+    if not set(sides) <= settings.keys():
+        raise ValueError("Select an encoder for each active HumanGripper")
+    ports = [Path(settings[side]["port"]).resolve() for side in sides]
+    if len(set(ports)) != len(ports):
+        raise ValueError("Grippers must use separate controller ports")
+    sources = {}
+    for side in sides:
+        config = settings[side]
+        identifiers = {key: config.get(key) for key in ("sensor_id", "mount_id")}
+        for key, value in identifiers.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{side} {key} must identify the installed sensor/mount")
+        profile = calibration["sides"][side] if calibration is not None else None
+        if profile and any(value != profile[key] for key, value in identifiers.items()):
+            raise ValueError(f"{side} sensor or mount differs from the calibration")
+        encoder = GripperEncoder(side, config, (path.parent / config["motor_calibration"]).resolve())
+        resources.callback(encoder.close)
+        if profile and encoder.calibration_sha256 != profile["gripper"]["human_calibration_sha256"]:
+            raise ValueError(f"{side} encoder calibration does not match")
+        sources[f"gripper_{side}"] = (
+            encoder,
+            1 / 60,
+            {
+                **identifiers,
+                "calibration_sha256": encoder.calibration_sha256,
+                "timestamp": "pc_monotonic_read_midpoint",
+            },
+        )
+    return sources
+
+
 class AccessoryRecorder:
-    def __init__(self, path, output, origin, stop, errors, *, borrowed=None):
-        self.path, self.output = Path(path).resolve() if path else None, output
-        self.borrowed = borrowed
-        self.origin, self.stop, self.errors = origin, stop, errors
+    def __init__(self, output, origin, abort, errors):
+        self.output, self.origin, self.abort, self.errors = output, origin, abort, errors
+        self.stop = threading.Event()
         self.threads = []
-        self.sources = []
         self.streams = {}
 
-    def start(self):
-        if self.borrowed is not None:
-            for name, (source, period, metadata) in self.borrowed.items():
-                directory = None
-                if name.startswith("wrist_"):
-                    directory = self.output / name
-                    directory.mkdir()
-                self._start_stream(name, source, period, dict(metadata), directory=directory)
-            return self.streams
-        settings = yaml.safe_load(self.path.read_text())
-        grippers = settings["grippers"]
-        if not grippers or not set(grippers) <= set(SIDES):
-            raise ValueError("Specify the active standalone left and/or right gripper encoders")
-        ports = [str(Path(config["port"]).resolve()) for config in grippers.values()]
-        if len(set(ports)) != len(ports):
-            raise ValueError("Grippers must use separate controller ports")
-        for side, config in grippers.items():
-            for key in ("sensor_id", "mount_id"):
-                if not isinstance(config[key], str) or not config[key].strip():
-                    raise ValueError(f"{side} {key} must identify the installed sensor/mount")
-            encoder = GripperEncoder(side, config, (self.path.parent / config["motor_calibration"]).resolve())
-            self._start_stream(
-                f"gripper_{side}",
-                encoder,
-                1 / 60,
-                {
-                    "sensor_id": config["sensor_id"],
-                    "mount_id": config["mount_id"],
-                    "calibration_sha256": encoder.calibration_sha256,
-                    "timestamp": "pc_monotonic_read_midpoint",
-                },
-            )
-        for side, config in settings.get("wrist_cameras", {}).items():
-            if side not in SIDES:
-                raise ValueError("Wrist camera keys must be left/right")
-            name = f"wrist_{side}"
-            directory = self.output / name
-            directory.mkdir()
-            camera = UvcCamera(config)
-            self._start_stream(
-                name,
-                camera,
-                0.0,
-                dict(camera.metadata),
-                directory=directory,
-            )
+    def start(self, sources, started_at):
+        for name, (source, period, metadata) in sources.items():
+            camera = name.startswith("wrist_")
+            if camera:
+                (self.output / name).mkdir()
+            self._start_stream(name, source, period, dict(metadata), started_at, camera=camera)
         return self.streams
 
-    def _start_stream(self, name, source, period, metadata, directory=None):
-        self.sources.append(source)
+    def _start_stream(self, name, source, period, metadata, started_at, *, camera):
         metadata.update(file=f"{name}.jsonl", frames=0)
+        if camera:
+            metadata["frame_id_source"] = (
+                "camera_sequence" if hasattr(source, "last_frame_id") else "recorder_sequence"
+            )
         self.streams[name] = metadata
 
         def record():
             try:
                 previous = float("-inf")
                 with (self.output / metadata["file"]).open("x", encoding="utf-8") as file:
-                    queue = CameraWriter(self.output, file, name) if directory is not None else nullcontext()
-                    with queue as writer:
-                        while not self.stop.is_set():
-                            start = time.monotonic()
-                            stamp, data = source.read()
-                            if stamp <= previous:
-                                raise ValueError(f"{name} timestamps stopped increasing")
-                            previous = stamp
-                            if writer is not None:
-                                if data.shape != (metadata["height"], metadata["width"], 3):
-                                    raise ValueError(f"{name} camera resolution changed")
-                                target = directory / f"{metadata['frames']:08d}.jpg"
-                                row = {
-                                    "timestamp_s": stamp - self.origin,
-                                    "file": str(target.relative_to(self.output)),
-                                    "frame_id": getattr(source, "last_frame_id", metadata["frames"]),
-                                    **getattr(source, "last_metrics", {}),
-                                }
-                                try:
-                                    writer.submit(row, data)
-                                finally:
-                                    metadata["writer"] = writer.stats()
-                                    if reporter := getattr(source, "report_writer_stats", None):
-                                        reporter(metadata["writer"])
-                            else:
-                                file.write(
-                                    json.dumps({"timestamp_s": stamp - self.origin, **data}, allow_nan=False)
-                                    + "\n"
-                                )
-                            metadata["frames"] += 1
-                            self.stop.wait(max(0, period - (time.monotonic() - start)))
-                    if writer is not None:
-                        metadata["writer"] = writer.stats()
+                    if camera:
+                        writer = CameraWriter(self.output, file, name)
+                        # Keep one nominal period of pre-roll for nearest-frame alignment at the start.
+                        earliest = started_at - 1 / (metadata.get("nominal_fps") or metadata["fps"])
+                        try:
+                            with writer:
+                                while not self.stop.is_set():
+                                    writer.record_frame(
+                                        source,
+                                        origin=self.origin,
+                                        earliest=earliest,
+                                        directory=name,
+                                        shape=(metadata["height"], metadata["width"], 3),
+                                        stop=self.stop,
+                                    )
+                        finally:
+                            metadata.update(frames=writer.frames, writer=writer.stats())
+                        return
+                    while not self.stop.is_set():
+                        start = time.monotonic()
+                        stamp, data = source.read()
+                        if not math.isfinite(stamp) or stamp <= previous:
+                            raise ValueError(f"{name} timestamps must be finite and increase")
+                        if self.stop.is_set():
+                            break
+                        previous = stamp
+                        file.write(
+                            json.dumps({"timestamp_s": stamp - self.origin, **data}, allow_nan=False) + "\n"
+                        )
+                        metadata["frames"] += 1
+                        self.stop.wait(max(0, period - (time.monotonic() - start)))
             except Exception as exc:
                 self.errors.append(exc)
                 self.stop.set()
+                self.abort.set()
 
         worker = threading.Thread(target=record, name=name, daemon=True)
         worker.start()
         self.threads.append(worker)
 
     def close(self):
+        self.stop.set()
         for worker in self.threads:
-            worker.join(timeout=3)
-        for source in self.sources if self.borrowed is None else ():
-            try:
-                source.close()
-            except Exception as exc:
-                self.errors.append(exc)
-        if any(worker.is_alive() for worker in self.threads):
-            self.errors.append(RuntimeError("Accessory capture worker did not stop"))
+            worker.join()
         if any(stream["frames"] == 0 for stream in self.streams.values()):
             self.errors.append(RuntimeError("Accessory stream has no samples"))

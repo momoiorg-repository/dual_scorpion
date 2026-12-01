@@ -9,15 +9,17 @@ from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 import numpy as np
+import yaml
 from scipy.spatial.transform import Rotation
 
 from ..calibration import HeadCalibration
-from ..camera import UvcCamera, camera_metadata, intrinsics_id, load_intrinsics
+from ..camera import UvcCamera, camera_metadata, intrinsics_id, load_intrinsics, recording_camera_specs
 from ..geometry import pose, validate_pose
 from ..receiver import MocopiReceiver
 from ..slam import SlamReceiver
 from ..sources import fake_pair
 from .camera_writer import CameraWriter, write_json_line
+from .gripper_capture import AccessoryRecorder, open_gripper_sources
 
 REQUIRED_BONES = (0, 10, 12, 13, 14, 16, 17, 18)
 SCHEMA = "dual_scorpion.mocopi.capture.v1"
@@ -222,9 +224,31 @@ def capture_session(
         raise ValueError("reference_id must not be empty")
     if accessories is not None and (fake or reference_id is None):
         raise ValueError("Live gripper capture needs an explicit reference ID and real sources")
-    has_accessories = accessories is not None or bool(accessory_sources)
+    options_path = Path(accessories).resolve() if accessories else None
+    options = yaml.safe_load(options_path.read_text()) if options_path else {}
     config_camera = config["camera"]
-    if head_source == "slam" and (camera_role != "head" or config_camera.get("rotation", 0)):
+    sources = dict(accessory_sources or {})
+    additional_cameras = {}
+    if camera is None and (head_source == "mocopi" or fake):
+        configured_wrists = config.get("wrist_cameras", {}) if accessory_sources is None else {}
+        camera_settings = recording_camera_specs(
+            config_camera,
+            options.get("wrist_cameras", configured_wrists),
+            fake=fake,
+        )
+        camera_role = next(iter(camera_settings))
+        config_camera = camera_settings.pop(camera_role)
+        additional_cameras = camera_settings
+    elif options_path:
+        # The external SLAM bridge supplies the primary stream.
+        camera_settings = recording_camera_specs(config_camera, options.get("wrist_cameras", {}))
+        if "head" not in camera_settings:
+            raise ValueError("The external camera must be enabled")
+        config_camera = camera_settings.pop("head")
+        additional_cameras = camera_settings
+    if head_source == "slam" and (
+        camera_role != "head" or config_camera.get("rotation", 0) or not config_camera.get("enabled", True)
+    ):
         raise ValueError("The SLAM bridge needs its calibrated, unrotated head camera")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -274,12 +298,19 @@ def capture_session(
     ready = threading.Event()
     slam_ready = threading.Event()
     usable_end_s = -np.inf
+    receive_until = np.inf
+    tail = (
+        config["tracking"]["timeout_s"]
+        if head_source == "slam"
+        else min(0.1, config["tracking"]["max_pair_dt_s"])
+    )
     if head_source == "mocopi":
         slam_ready.set()
     errors = []
     counts = {"camera_frames": 0, "mocopi_frames": 0, "mocopi_discarded": 0}
     worker = None
     accessory_recorder = None
+    accessory_devices = ExitStack()
     try:
         if receiver is None:
             receiver = (
@@ -346,6 +377,12 @@ def capture_session(
                 ).hexdigest()
         if camera is None and (head_source == "mocopi" or fake):
             camera = FakeCamera(config_camera) if fake else UvcCamera(config_camera)
+        for name, spec in additional_cameras.items():
+            wrist = FakeCamera(spec) if fake else UvcCamera(spec)
+            accessory_devices.callback(wrist.close)
+            sources[name] = (wrist, 0, wrist.metadata)
+        if options_path:
+            sources.update(open_gripper_sources(options["grippers"], options_path, accessory_devices))
 
         def receive():
             previous = -np.inf
@@ -360,7 +397,7 @@ def capture_session(
                         else None
                     )
                     previous_slam = -np.inf
-                    while not stop.is_set():
+                    while not stop.is_set() and time.monotonic() < receive_until:
                         for sample in receiver.poll():
                             if (
                                 not sample.valid
@@ -381,7 +418,7 @@ def capture_session(
                                     "mocopi frame sequence reset; start a new recording and reference"
                                 )
                             epoch = getattr(sample, "stream_epoch", None)
-                            if has_accessories and previous_epoch is not None and epoch != previous_epoch:
+                            if sources and previous_epoch is not None and epoch != previous_epoch:
                                 raise ValueError("Mocopi skeleton changed during calibrated capture")
                             bones = {
                                 str(k): validate_pose(v).tolist() for k, v in sample.bones.items() if k <= 18
@@ -438,6 +475,8 @@ def capture_session(
         while (
             time.monotonic() < deadline and not (ready.is_set() and slam_ready.is_set()) and not stop.is_set()
         ):
+            if keep_devices and manual_stop.is_set():
+                raise RuntimeError("Capture stopped while waiting for Mocopi")
             stop.wait(0.01)
         if errors:
             raise RuntimeError(f"mocopi receiver failed: {errors[0]}")
@@ -454,18 +493,8 @@ def capture_session(
             metadata["camera"]["frame_id_source"] = (
                 "camera_sequence" if hasattr(camera, "last_frame_id") else "recorder_sequence"
             )
-        if has_accessories:
-            from .gripper_capture import AccessoryRecorder
-
-            accessory_recorder = AccessoryRecorder(
-                accessories, output, origin, stop, errors, borrowed=accessory_sources
-            )
-            metadata["accessories"] = accessory_recorder.start()
-            metadata["gripper_recorded"] = any(
-                name.startswith("gripper_") for name in metadata["accessories"]
-            )
         print(
-            f"Recording up to {duration:g} s to {output} (head camera + mocopi); press q to finish",
+            f"Recording up to {duration:g} s to {output} ({camera_role} camera + mocopi); press q to finish",
             flush=True,
         )
         start = time.monotonic()
@@ -473,75 +502,61 @@ def capture_session(
         usable_end_s = recording_start_s + duration - trim_end_s
         metadata["recording_start_s"] = recording_start_s
         metadata["usable_end_s"] = usable_end_s
+        if sources:
+            accessory_recorder = AccessoryRecorder(output, origin, stop, errors)
+            metadata["accessories"] = accessory_recorder.start(sources, start)
+            metadata["gripper_recorded"] = any(name.startswith("gripper_") for name in sources)
         if on_started is not None:
             on_started(origin, start)
-        previous_camera = -np.inf
-        width, height = metadata["camera"]["width"], metadata["camera"]["height"]
-        with (
-            (output / "camera.jsonl").open("w", encoding="utf-8") as file,
-            CameraWriter(output, file, camera_role) as writer,
-        ):
-            manual_deadline = None
-            with nullcontext() if keep_devices else QuitKeyWatcher(manual_stop):
-                while True:
-                    now = time.monotonic()
-                    if stop.is_set():
-                        break
-                    if manual_stop.is_set():
-                        if manual_deadline is None:
-                            metadata["stop_method"] = "q"
-                            metadata["manual_stop_time_s"] = now - origin
-                            usable_end_s = now - origin
-                            metadata["usable_end_s"] = usable_end_s
-                            manual_deadline = now + trim_end_s
-                            print(
-                                f"q received; finishing after {trim_end_s:g} s trim buffer",
-                                flush=True,
-                            )
-                        if now >= manual_deadline:
-                            break
-                    elif now - start >= duration:
-                        break
-
-                    stamp, image = camera.read()
-                    if image.shape != (height, width, 3):
-                        raise ValueError(f"Unexpected camera image shape: {image.shape}")
-                    if image.dtype != np.uint8 or not np.isfinite(stamp):
-                        raise ValueError("Camera must provide a finite timestamp and uint8 BGR image")
-                    if stamp <= previous_camera:
-                        raise ValueError("Camera timestamps must increase")
-                    name = f"images/{counts['camera_frames']:08d}.jpg"
-                    jpeg = getattr(camera, "last_jpeg", None)
-                    source_frame_id = getattr(camera, "last_frame_id", counts["camera_frames"])
-                    if source_frame_id is None:
-                        raise ValueError("Head camera frame has no source frame id")
-                    relative_stamp = stamp - origin
-                    row = {
-                        "timestamp_s": relative_stamp,
-                        "file": name,
-                        "frame_id": source_frame_id,
-                        **getattr(camera, "last_metrics", {}),
-                    }
+        shape = (metadata["camera"]["height"], metadata["camera"]["width"], 3)
+        with (output / "camera.jsonl").open("w", encoding="utf-8") as file:
+            writer = CameraWriter(output, file, camera_role)
+            try:
+                with writer, nullcontext() if keep_devices else QuitKeyWatcher(manual_stop):
                     try:
-                        writer.submit(row, image, jpeg)
+                        manual_deadline = None
+                        while not stop.is_set():
+                            now = time.monotonic()
+                            if manual_stop.is_set():
+                                if manual_deadline is None:
+                                    metadata["stop_method"] = "q"
+                                    metadata["manual_stop_time_s"] = now - origin
+                                    usable_end_s = now - origin
+                                    metadata["usable_end_s"] = usable_end_s
+                                    manual_deadline = now + trim_end_s
+                                    print(
+                                        f"q received; finishing after {trim_end_s:g} s trim buffer",
+                                        flush=True,
+                                    )
+                                if now >= manual_deadline:
+                                    break
+                            elif now - start >= duration:
+                                break
+                            writer.record_frame(
+                                camera,
+                                origin=origin,
+                                earliest=start,
+                                directory="images",
+                                shape=shape,
+                                stop=stop,
+                            )
                     finally:
-                        metadata["camera"]["writer"] = writer.stats()
-                        if reporter := getattr(camera, "report_writer_stats", None):
-                            reporter(metadata["camera"]["writer"])
-                    previous_camera = stamp
-                    counts["camera_frames"] += 1
-        metadata["camera"]["writer"] = writer.stats()
-        recording_end_s = time.monotonic() - origin
-        metadata["recording_end_s"] = recording_end_s
-        metadata["actual_recording_duration_s"] = recording_end_s - recording_start_s
-        # Retain a brief tail so the last camera frame can pair with a later UDP frame.
-        stop.wait(
-            config["tracking"]["timeout_s"]
-            if head_source == "slam"
-            else min(0.1, config["tracking"]["max_pair_dt_s"])
+                        if accessory_recorder:
+                            accessory_recorder.stop.set()
+                        finished = time.monotonic()
+                        recording_end_s = finished - origin
+                        receive_until = finished + tail
+            finally:
+                metadata["camera"]["writer"] = writer.stats()
+                counts["camera_frames"] = writer.frames
+        metadata.update(
+            recording_end_s=recording_end_s,
+            actual_recording_duration_s=recording_end_s - recording_start_s,
         )
+        # Retain a brief tail so the last camera frame can pair with a later UDP frame.
+        stop.wait(max(0, receive_until - time.monotonic()))
         if errors:
-            raise RuntimeError(f"mocopi receiver failed: {errors[0]}")
+            raise RuntimeError(str(errors[0])) from errors[0]
         if not counts["camera_frames"] or not counts["mocopi_frames"]:
             raise RuntimeError("No camera or mocopi frames recorded")
         metadata["status"] = "complete"
@@ -554,6 +569,11 @@ def capture_session(
             accessory_recorder.close()
             if errors:
                 metadata["status"] = "aborted"
+        try:
+            accessory_devices.close()
+        except Exception as exc:
+            metadata["status"] = "aborted"
+            errors.append(exc)
         if worker:
             worker.join(timeout=5)
             if worker.is_alive():

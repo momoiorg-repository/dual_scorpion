@@ -61,6 +61,8 @@ class PhysicalCameraSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     device: str | int = ""
+    physical_id: str | None = None
+    hardware_id: str | None = None
     name: str = ""
     enabled: bool = True
     width: int = Field(640, ge=16, le=4096, multiple_of=2)

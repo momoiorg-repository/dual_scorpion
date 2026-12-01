@@ -28,6 +28,7 @@ import tqdm
 
 from lerobot.configs import VIDEO_ENCODER_INFO_KEYS
 
+from .camera_profiles import compatible_camera_capture, save_camera_capture
 from .compute_stats import aggregate_stats
 from .dataset_metadata import LeRobotDatasetMetadata
 from .feature_utils import canonicalize_depth_marker, features_equal_for_merge, get_hf_features_from_features
@@ -399,6 +400,7 @@ def aggregate_datasets(
         ]
     )
     fps, robot_type, _ = validate_all_metadata(all_metadata)
+    camera_capture = compatible_camera_capture([meta.root for meta in all_metadata])
     features = merge_video_feature_info_for_aggregate(all_metadata)
     video_keys = [key for key in features if features[key]["dtype"] == "video"]
 
@@ -446,6 +448,7 @@ def aggregate_datasets(
         dst_meta.info.total_frames += src_meta.total_frames
 
     finalize_aggregation(dst_meta, all_metadata)
+    save_camera_capture(dst_meta.root, camera_capture)
     logger.info("Aggregation complete.")
 
 
