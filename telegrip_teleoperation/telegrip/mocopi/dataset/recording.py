@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from . import episode_batch, gripper_bundle as bundle, gripper_pipeline as pipeline, simulation_recording
+from .capture import set_usable_end
 from .convert import convert_sessions
 from .gripper_quality import sync_report
 from .session import Session, aligned_segments
@@ -26,6 +27,7 @@ class RecordingSettings:
     reference_id: str
     num_episodes: int = 10
     episode_time_s: float = 30
+    trim_end_s: float = 0
     reset_time_s: float = 10
     countdown_s: float = 3
     fps: int = 30
@@ -68,6 +70,10 @@ class RecordingSettings:
             or not all(0 <= x <= 600 for x in limits[1:])
         ):
             raise ValueError("Invalid episode/countdown/reset/reference durations")
+        if not math.isfinite(self.trim_end_s) or not 0 <= self.trim_end_s < self.episode_time_s:
+            raise ValueError("End trim must be nonnegative and shorter than episode time")
+        if self.trim_end_s and (self.raw_only or self.mode == "mujoco"):
+            raise ValueError("End trim is available for Mocopi and HumanGripper task recordings")
         if self.raw_only and self.mode != "mocopi":
             raise ValueError("Calibration takes use Mocopi with the same World and tracking settings")
         if self.mode == "mocopi" and self.resume_dataset:
@@ -141,7 +147,7 @@ class EpisodeRecorder:
         if self.index.exists():
             self.doc = json.loads(self.index.read_text())
             if (
-                {"raw_only": False, **self.doc["settings"]} != asdict(settings)
+                {"raw_only": False, "trim_end_s": 0, **self.doc["settings"]} != asdict(settings)
                 or self.doc["dataset_root"] != str(self.dataset_root)
                 or self.doc.get("calibration_id") != self.calibration_id
                 or self.doc.get("model") != config.get("recording_model_provenance")
@@ -359,6 +365,14 @@ class EpisodeRecorder:
             return
         if len(self.mark_rows) != len(settings.reference_points) or self.task_start is None:
             raise ValueError("Episode ended before all World reference marks were recorded")
+        if settings.trim_end_s:
+            archived_end_s = float(session.camera_times[-1])
+            cutoff = archived_end_s - settings.trim_end_s
+            if cutoff - max(float(session.camera_times[0]), self.task_start) < 2 / settings.fps:
+                raise ValueError("Too little task footage remains after end trim")
+            set_usable_end(session.root, session.meta, end_s=cutoff, trim_end_s=settings.trim_end_s)
+            session = Session(row["raw"])
+            row.update(trim_end_s=settings.trim_end_s, archived_end_s=archived_end_s)
         start = max(float(session.camera_times[0]), self.task_start)
         # Fit the grid to the common end of all streams; interpolation still rejects interior gaps.
         stream_ends = [session.camera_times[-1], session.motion_times[-1]]

@@ -39,4 +39,6 @@ mocopi-dataset human-gripper-audit-contacts \
 
 ## LeLab でのエピソード収録・評価
 
+**Episode review → IK 比較** を選びます。Mocopi 単独の比較では、従来の `ik-compare` と同じ4方式を選択した Dataset エピソードに適用します。HumanGripper では、同期と基準点を確認した Raw を使って `collision-aware` を含む5方式を比較します。最終 IK で棄却したテイクでも、同期と基準点のチェックを通過していれば比較できます。比較の実行は変換済み Dataset や再生用 Plan を変更しません。
+
 [LeLab の Mocopi / HumanGripper / MuJoCo 収録](lelab_human_gripper_recording.md) に、校正結果の選択、基準点の記録、複数エピソード収録、Resume、変換、レビュー、IK 比較と仮想 Cube 評価の操作をまとめています。

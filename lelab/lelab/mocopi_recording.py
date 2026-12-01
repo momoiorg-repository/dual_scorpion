@@ -31,6 +31,7 @@ ACTIVE_PHASES = {
 }
 _registry = {}
 _jobs = {}
+_replay_preflights = {}
 _lock = threading.RLock()
 source_factory = None  # Offline tests inject fake camera, Mocopi and encoder sources.
 
@@ -60,6 +61,7 @@ class StartRequest(BaseModel):
     reference_id: str
     num_episodes: int = Field(10, ge=1, le=1000)
     episode_time_s: float = Field(30, ge=0.1, le=3600)
+    trim_end_s: float = Field(0, ge=0, lt=3600)
     reset_time_s: float = Field(10, ge=0, le=600)
     countdown_s: float = Field(3, ge=0, le=600)
     reference_time_s: float = Field(40, ge=0, le=600)
@@ -109,6 +111,30 @@ class RebuildRequest(BaseModel):
     repo_id: str
     attempts: list[int] = Field(min_length=1, max_length=1000)
     ik_mode: str
+
+
+class ReplayPreflight(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attempt: int = Field(ge=0)
+    robot_id: str = Field(pattern=r"^[\w.-]+$")
+    mapping: str
+    limits: str
+    calibration_dir: str | None = None
+    rigidity_report: str | None = None
+    cube_report: str | None = None
+    speed_deg_s: float = Field(gt=0, le=15)
+    gripper_speed_percent_s: float = Field(gt=0, le=30)
+    speed_factor: float = Field(ge=0.1, le=1)
+
+
+class ReplayStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preflight_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    confirm_robot: str
+    confirm_ready: Literal[True]
+    left_port: str
+    right_port: str
+    control_hz: int = Field(ge=10, le=60)
 
 
 def _api_error(exc):
@@ -351,26 +377,36 @@ def control(
         raise _api_error(exc) from exc
 
 
-def _job(callback):
+def _job(callback, *, kind=None, launch=None):
     id = uuid.uuid4().hex
     root = STATE_DIR / "jobs" / id
     root.mkdir(parents=True)
-    _jobs[id] = {"status": "running"}
+    _jobs[id] = {"status": "running", "kind": kind}
 
     def run():
         try:
-            final = {"status": "completed", "result": callback(root)}
+            final = {"status": "completed", "result": callback(root), "kind": kind}
         except Exception as exc:
-            final = {"status": "failed", "error": str(exc)}
+            final = {"status": "failed", "error": str(exc), "kind": kind}
         try:
             encoded = json.dumps(final, allow_nan=False)
         except (TypeError, ValueError) as exc:
             final = {"status": "failed", "error": f"Invalid job result: {exc}"}
             encoded = json.dumps(final)
-        (root / "result.json").write_text(encoded)
+        try:
+            (root / "result.json").write_text(encoded)
+        except OSError as exc:
+            final = {"status": "failed", "error": f"Could not save job result: {exc}", "kind": kind}
         _jobs[id] = final
 
-    threading.Thread(target=run, daemon=True).start()
+    try:
+        if launch:
+            launch(run)
+        else:
+            threading.Thread(target=run, daemon=True).start()
+    except RuntimeError:
+        _jobs.pop(id)
+        raise
     return {"id": id, "status": "running"}
 
 
@@ -385,6 +421,149 @@ def job(id: str):
     if result is None:
         raise HTTPException(404, "Unknown job")
     return result
+
+
+def _replay_inputs(manager, settings):
+    from telegrip.mocopi.dataset import gripper_bundle, gripper_pipeline
+
+    status = manager.status()
+    rows = status["episodes"]
+    if settings.attempt >= len(rows):
+        raise ValueError("Unknown replay attempt")
+    row = rows[settings.attempt]
+    if (
+        manager.settings.mode != "human-gripper"
+        or not status["dataset"]
+        or row["status"] != "converted"
+        or not row.get("plan")
+    ):
+        raise ValueError("Replay requires a finalized HumanGripper Dataset episode and its saved plan")
+    calibration = gripper_bundle.load_calibration(manager.settings.calibration, manager.config)
+    plan = gripper_pipeline.load_plan(row["plan"], manager.config)
+    if calibration.get("evidence") != "real" or plan.get("evidence") != "real":
+        raise ValueError("Hardware replay requires recorded real evidence")
+    if len(plan.get("active_sides", [])) == 1 and not settings.cube_report:
+        raise ValueError("Select the passing MuJoCo Cube report for this single-arm plan")
+    paths = {
+        key: _path(value) if value else None
+        for key, value in settings.model_dump().items()
+        if key in ("mapping", "limits", "calibration_dir", "rigidity_report", "cube_report")
+    }
+    return plan, calibration, paths
+
+
+def _prepare_replay(manager, settings, plan, calibration, paths):
+    from telegrip.mocopi.dataset.gripper_hardware import prepare
+
+    return prepare(
+        manager.config,
+        plan,
+        calibration,
+        manager.dataset_root,
+        paths["mapping"],
+        settings.robot_id,
+        paths["calibration_dir"],
+        paths["limits"],
+        speed_deg_s=settings.speed_deg_s,
+        gripper_speed_s=settings.gripper_speed_percent_s,
+        cube_report=paths["cube_report"],
+        rigidity_report=paths["rigidity_report"],
+        speed_factor=settings.speed_factor,
+    )
+
+
+@router.post("/sessions/{id}/hardware/preflight")
+def hardware_preflight(id: str, body: ReplayPreflight):
+    from telegrip.mocopi.dataset.gripper_bundle import write_new_json
+
+    def run(root):
+        plan, calibration, paths = _replay_inputs(manager, body)
+        report = _prepare_replay(manager, body, plan, calibration, paths)
+        write_new_json(root / "preflight.json", report)
+        if report["status"] == "offline_checks_passed":
+            with _lock:
+                _replay_preflights[root.name] = (id, body, report)
+        return {
+            "replay_status": report["status"],
+            "issues": report.get("issues", []),
+            "robot_id": body.robot_id,
+            "speed_factor": body.speed_factor,
+            "files": ["preflight.json"],
+        }
+
+    try:
+        with follower_lock, _lock:
+            _ensure_idle()
+            manager = _manager(id)
+            return _job(run, kind="hardware-preflight")
+    except (ValueError, OSError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/sessions/{id}/hardware/start")
+def hardware_start(id: str, body: ReplayStart):
+    from telegrip.mocopi.dataset import gripper_hardware
+    from telegrip.mocopi.dataset.gripper_bundle import write_new_json
+
+    from . import replay
+
+    def run(root):
+        plan, calibration, paths = _replay_inputs(manager, settings)
+        report = _prepare_replay(manager, settings, plan, calibration, paths)
+        if report != reviewed:
+            raise ValueError("Replay inputs changed. Run the offline check again.")
+        result = gripper_hardware.execute(
+            manager.config,
+            plan,
+            report,
+            STATE_DIR / "jobs" / body.preflight_id / "preflight.json",
+            paths["mapping"],
+            paths["limits"],
+            settings.robot_id,
+            paths["calibration_dir"],
+            left,
+            right,
+            speed_factor=settings.speed_factor,
+            control_hz=body.control_hz,
+            cancelled=replay.replay_stop_requested,
+        )
+        write_new_json(root / "hardware-replay.json", result)
+        return {
+            "replay_status": result["status"],
+            "reason": result.get("reason"),
+            "commands_sent": result.get("commands_sent", 0),
+            "files": ["hardware-replay.json"],
+        }
+
+    try:
+        with follower_lock, _lock:
+            _ensure_idle()
+            approval = _replay_preflights.get(body.preflight_id)
+            if not approval or approval[0] != id or body.confirm_robot != approval[1].robot_id:
+                raise ValueError("Run a passing offline check and enter the exact robot ID")
+            _, settings, reviewed = approval
+            manager = _manager(id)
+            # Resolve once before approving motion so a retargeted by-id link can't swap buses.
+            left = str(Path(_device(body.left_port, "serial")).resolve())
+            right = str(Path(_device(body.right_port, "serial")).resolve())
+            if left == right:
+                raise ValueError("Select separate left and right follower ports")
+            result = _job(run, kind="hardware-replay", launch=replay.start_prepared_replay)
+            _replay_preflights.pop(body.preflight_id)
+            return result
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/jobs/{id}/stop-replay")
+def stop_hardware_replay(id: str):
+    from . import replay
+
+    with follower_lock, _lock:
+        active_job = _jobs.get(id)
+        if not active_job or active_job.get("kind") != "hardware-replay" or active_job["status"] != "running":
+            raise HTTPException(409, "No matching hardware replay is running")
+        return replay.handle_stop_replay()
 
 
 @router.get("/jobs/{id}/files/{name:path}")
@@ -549,7 +728,9 @@ def calibration_job(body: CalibrationJob):
                 report_dir=root / "diagnostics",
             )
         calibration = bundle.load_calibration(_path(body.calibration), cfg)
-        return gripper_quality.rigid_check(cfg, calibration, _path(body.measurement))
+        report = gripper_quality.rigid_check(cfg, calibration, _path(body.measurement))
+        bundle.write_new_json(root / "rigidity.json", report)
+        return {**report, "report_path": str(root / "rigidity.json"), "files": ["rigidity.json"]}
 
     return _job(run)
 
@@ -561,25 +742,67 @@ def evaluate(id: str, body: EpisodeJob):
     from telegrip.mocopi.dataset import cube_trial, gripper_pipeline
 
     manager = _manager(id)
-    rows = manager.status()["episodes"]
+    status = manager.status()
+    rows = status["episodes"]
     if body.attempt >= len(rows):
         raise HTTPException(404, "Unknown attempt")
     row = rows[body.attempt]
-    if manager.settings.mode != "human-gripper" or not row.get("plan"):
-        raise HTTPException(409, "This attempt has no finalized IK plan")
+    human_gripper = manager.settings.mode == "human-gripper"
+    plain_mocopi = manager.settings.mode == "mocopi" and status["dataset"] and row["status"] == "converted"
+    comparison_ready = human_gripper and (row.get("quality") or {}).get("passes") and row.get("reference")
+    if not (
+        (body.command == "compare" and (comparison_ready or plain_mocopi))
+        or (body.command != "compare" and human_gripper and row.get("plan"))
+    ):
+        raise HTTPException(409, "This take has no synchronized input for the selected evaluation")
 
     def run(root):
         if body.command == "compare":
             destination = root / "comparison"
+            if plain_mocopi:
+                from telegrip.mocopi.dataset.ik_experiment import run_ik_comparison
+
+                result = run_ik_comparison(
+                    manager.config,
+                    manager.dataset_root,
+                    destination,
+                    episode=row["dataset_episode_index"],
+                    obstacles=manager.settings.obstacles,
+                )
+                summary = destination / "comparison" / "summary.json"
+                files = sorted(
+                    str(path.relative_to(root))
+                    for path in destination.rglob("*")
+                    if path.suffix in (".png", ".svg")
+                    or (path.parent == summary.parent and path.suffix in (".csv", ".json"))
+                )
+                return {
+                    **result,
+                    "attempt": row["attempt"],
+                    "metrics": json.loads(summary.read_text())["modes"],
+                    "files": files,
+                    "plot": next((name for name in files if "tcp" in name and name.endswith(".png")), None),
+                }
             result = manager._make_plan(row, compare=True, destination=destination)
             _save_ik_plot(result["metrics"], destination, manager.settings.side)
-            return {**result, "files": [f"comparison/summary.{ext}" for ext in ("csv", "json", "png", "svg")]}
+            return {
+                **result,
+                "attempt": row["attempt"],
+                "plot": "comparison/summary.png",
+                "files": [f"comparison/summary.{ext}" for ext in ("csv", "json", "png", "svg")],
+            }
         plan = gripper_pipeline.load_plan(row["plan"], manager.config)
         if body.command == "replay":
             return gripper_pipeline.replay(manager.config, plan)
-        return cube_trial.simulate(manager.config, plan, _path(body.scene), root / "cube")
+        report = cube_trial.simulate(manager.config, plan, _path(body.scene), root / "cube")
+        return {**report, "report_path": str(root / "cube/summary.json"), "files": ["cube/summary.json"]}
 
-    return _job(run)
+    try:
+        with follower_lock, _lock:
+            _ensure_idle()
+            return _job(run)
+    except ValueError as exc:
+        raise _api_error(exc) from exc
 
 
 def _save_ik_plot(results, directory, selected_side):

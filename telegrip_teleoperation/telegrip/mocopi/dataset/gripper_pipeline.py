@@ -84,6 +84,11 @@ def _stream(session, name):
     samples, stamps = _read_rows(path)
     if len(samples) != metadata["frames"]:
         raise ValueError(f"{name} frame count does not match the raw stream")
+    if session.usable_end_s is not None:
+        count = int(np.searchsorted(stamps, session.usable_end_s, side="right"))
+        if not count:
+            raise ValueError(f"{name} has no samples in the usable window")
+        samples, stamps = samples[:count], stamps[:count]
     return samples, stamps
 
 

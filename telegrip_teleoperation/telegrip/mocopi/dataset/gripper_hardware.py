@@ -286,6 +286,11 @@ def _bus_check(bus, profile):
         raise RuntimeError("Gripper load or current exceeded the measured threshold")
 
 
+def _require_running(cancelled):
+    if cancelled is not None and cancelled():
+        raise RuntimeError("Replay stopped by operator")
+
+
 def _read_native(bus, profile, *, force=True):
     values = bus.sync_read("Present_Position", list(MOTORS))
     if set(values) != set(MOTORS):
@@ -331,6 +336,7 @@ def stream(
     check_transition,
     clock=time.monotonic,
     wait=time.sleep,
+    cancelled=None,
 ):
     """Stream prepared targets. A single missed transaction aborts rather than skipping frames."""
     if not np.isfinite(speed_factor) or not 0.1 <= speed_factor <= 1 or not 10 <= control_hz <= 60:
@@ -347,6 +353,7 @@ def stream(
     last_stamp = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         try:
+            _require_running(cancelled)
             identity = {}
             _connect_checked_buses(robot, identity)
             live = {s: _read_native(buses[s], profile["sides"][s], force=False) for s in SIDES}
@@ -382,9 +389,11 @@ def stream(
                 ):
                     raise RuntimeError(f"{side} gripper is outside its measured safe start interval")
             check_transition(live, native[0])
+            _require_running(cancelled)
             last = live
             armed = True
             for side in active:
+                _require_running(cancelled)
                 row = profile["sides"][side]
                 bus = buses[side]
                 bus.write("Torque_Limit", "gripper", row["torque_limit_raw"], normalize=False)
@@ -408,6 +417,7 @@ def stream(
                 return actual
 
             def write(side, goal):
+                _require_running(cancelled)
                 bus = buses[side]
                 write_time = clock()
                 if side in last_stamp:
@@ -427,6 +437,7 @@ def stream(
             def send(goal, deadline, source_time=None):
                 nonlocal last, max_skew, commands
                 wait(max(0, deadline - clock()))
+                _require_running(cancelled)
                 started = clock()
                 if started - deadline > min(0.25 / control_hz, profile["max_transaction_s"]):
                     raise RuntimeError("Replay missed its timestamp deadline")
@@ -527,7 +538,9 @@ def execute(
     *,
     speed_factor,
     control_hz,
+    cancelled=None,
 ):
+    _require_running(cancelled)
     if (
         report != json.loads(Path(reviewed_path).read_text())
         or report["status"] != "offline_checks_passed"
@@ -572,6 +585,7 @@ def execute(
             speed_factor=speed_factor,
             control_hz=control_hz,
             check_transition=check_transition,
+            cancelled=cancelled,
         )
     finally:
         sim.close()

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useApi } from "@/contexts/ApiContext";
+import HardwareReplayDialog from "./HardwareReplayDialog";
 import TableCalibrationMeasurements from "./TableCalibrationMeasurements";
 import EpisodeViewer from "@/components/dataset/EpisodeViewer";
 import { getEpisode, type EpisodeDetail } from "@/lib/datasetApi";
@@ -12,7 +13,7 @@ type Gripper = { port: string; motor_calibration: string; sensor_id: string; mou
 type Mode = "mocopi" | "human-gripper" | "mujoco";
 type Config = {
   mode: Mode; repo_id: string; task: string; reference_id: string; num_episodes: number;
-  episode_time_s: number; reset_time_s: number; countdown_s: number; fps: number;
+  episode_time_s: number; trim_end_s: number; reset_time_s: number; countdown_s: number; fps: number;
   calibration: string; side: string; park: string; obstacles: string; ik_mode: string;
   conversion: string; reference_points: string; reference_time_s: number; preview: boolean; fake: boolean; resume_dataset: boolean;
   host: string; port: number; source_ip: string; tracking_mode: string; camera: Camera;
@@ -21,7 +22,7 @@ type Config = {
 type Attempt = {
   attempt: number; status: string; reason?: string; raw: string; duration_s?: number;
   frame_count?: number; dataset_episode_index?: number; calibration_id?: string;
-  metrics?: unknown; quality?: unknown; plan?: string;
+  metrics?: unknown; quality?: { passes?: boolean }; plan?: string; reference?: string; trim_end_s?: number;
 };
 type Preview = {
   joints?: Record<string, number>; images?: Record<string, string>;
@@ -36,7 +37,7 @@ type Status = {
   reference_required: number; episodes: Attempt[]; error: string | null; disk_free_bytes: number;
   preview: Preview; device_status: Record<string, { hz: number; age_s: number; count?: number; physical_deg?: number; joint_deg?: number; gaps?: number; invalid?: number; bones?: number[]; error?: string; epoch?: number; read_duration_s?: number }>;
   dataset: { repo_id: string; episodes: number; path: string } | null;
-  settings: { repo_id: string; task: string; fps: number; mode: Mode; raw_only?: boolean; reference_points: { side: string; robot_point_m: number[] }[] };
+  settings: { repo_id: string; task: string; fps: number; mode: Mode; raw_only?: boolean; fake?: boolean; reference_points: { side: string; robot_point_m: number[] }[] };
 };
 type Stored = { id: string; phase: string; saved_episodes: number; settings: Status["settings"] };
 type Calibration = { path: string; calibration_id: string; evidence: string; sides: string[]; world: { reference_id: string } };
@@ -44,7 +45,7 @@ type Calibration = { path: string; calibration_id: string; evidence: string; sid
 const cameraDefaults: Camera = { device: "/dev/video0", width: 640, height: 480, fps: 30, fourcc: "MJPG" };
 const fallback: Config = {
   mode: "human-gripper", repo_id: "local/hg-run", task: "Pick and place the cube", reference_id: "",
-  num_episodes: 10, episode_time_s: 30, reset_time_s: 10, countdown_s: 3, fps: 30,
+  num_episodes: 10, episode_time_s: 30, trim_end_s: 0, reset_time_s: 10, countdown_s: 3, fps: 30,
   calibration: "", side: "left", park: "0 0 0 0 0 0 0 0", obstacles: "", ik_mode: "collision-aware",
   conversion: "batch", reference_points: "", reference_time_s: 40, preview: true, fake: false, resume_dataset: false,
   host: "0.0.0.0", port: 12351, source_ip: "", tracking_mode: "upper_body",
@@ -84,6 +85,7 @@ export default function MocopiRecording() {
   const [jobId, setJobId] = useState("");
   const [job, setJob] = useState<{ status: string; result?: unknown; error?: string } | null>(null);
   const [cubeScene, setCubeScene] = useState("");
+  const [hardwareAttempt, setHardwareAttempt] = useState<number | null>(null);
   const [rebuildRepo, setRebuildRepo] = useState("");
   const [selectedTakes, setSelectedTakes] = useState<number[]>([]);
   const [episode, setEpisode] = useState<EpisodeDetail | null>(null);
@@ -112,6 +114,9 @@ export default function MocopiRecording() {
     localStorage.setItem("lelab.mocopi.session", id);
     setEpisode(null);
     setSelectedTakes([]);
+    setHardwareAttempt(null);
+    setJobId("");
+    setJob(null);
     if (!id) return;
     let stopped = false;
     let pending = false;
@@ -168,7 +173,7 @@ export default function MocopiRecording() {
     try {
       if (cfg.mode === "mujoco") {
         const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
-        void run("/start", { ...rest, reference_id: "virtual", reference_points: [], fake: false,
+        void run("/start", { ...rest, reference_id: "virtual", reference_points: [], fake: false, trim_end_s: 0,
           grippers: {}, wrist_cameras: {} });
         return;
       }
@@ -188,7 +193,7 @@ export default function MocopiRecording() {
   function captureCalibrationTake() {
     const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
     void run("/start", { ...rest, mode: "mocopi", raw_only: true, repo_id: "local/calibration-raw",
-      num_episodes: 1, resume_dataset: false, wrist_cameras: {}, grippers: {}, reference_points: [],
+      num_episodes: 1, trim_end_s: 0, resume_dataset: false, wrist_cameras: {}, grippers: {}, reference_points: [],
       source_ip: source_ip || null });
   }
   const control = (name: string) => void run("/sessions/" + id + "/" + name, {});
@@ -222,7 +227,7 @@ export default function MocopiRecording() {
         <div><Link to="/" className="text-sm text-muted-foreground hover:underline">← LeLab</Link>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">Recording</h1>
           <p className="text-sm text-muted-foreground">Dual Scorpion With Camera · Simulation preview</p></div>
-        <div className="rounded-lg border px-3 py-2 text-sm">Robot motion disabled</div>
+        <div className="rounded-lg border px-3 py-2 text-sm">Simulation preview · Capture does not move the robot</div>
       </header>
       {(error || status?.error) && <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">{error || status?.error}</p>}
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(370px,0.85fr)_minmax(0,1.15fr)]">
@@ -241,6 +246,11 @@ export default function MocopiRecording() {
             ["countdown_s", "Initial countdown (s)"], ["fps", "Dataset FPS"],
           ] as const).map(([key, title]) => <Field key={key} label={title}><input className={inputStyle} type="number" step="any"
             value={cfg[key]} onChange={e => set(key, Number(e.target.value))} /></Field>)}</div>
+          {cfg.mode !== "mujoco" && <Field label="Exclude last seconds (s)">
+            <input className={inputStyle} type="number" min={0} step="0.1" value={cfg.trim_end_s}
+              onChange={e => set("trim_end_s", Number(e.target.value))} />
+            <span className="text-xs">Applies on timeout and Next Episode. Full footage stays in Raw.</span>
+          </Field>}
           <div className="flex flex-wrap gap-3 text-sm">
             <label><input className="mr-1" type="checkbox" checked={cfg.preview} onChange={e => set("preview", e.target.checked)} /> Preview</label>
             {cfg.mode !== "mocopi" && <label><input className="mr-1" type="checkbox" checked={cfg.resume_dataset} onChange={e => set("resume_dataset", e.target.checked)} /> Resume Dataset</label>}
@@ -438,9 +448,22 @@ export default function MocopiRecording() {
               <Button size="sm" variant="outline" onClick={() => void run("/sessions/" + id + "/attempt/" + row.attempt + "/exclude", {})}>Exclude from conversion</Button>}
             {row.dataset_episode_index != null && status.dataset && <Button size="sm" variant="outline"
               onClick={() => reviewEpisode(status.dataset!.repo_id, row.dataset_episode_index!)}>View video and channels</Button>}
-            {row.plan && <div className="flex flex-wrap gap-2">{(["compare", "replay", "cube"] as const).map(command => <Button key={command}
-              size="sm" variant="outline" disabled={busy || (command === "cube" && !cubeScene)}
-              onClick={() => void run("/sessions/" + id + "/evaluation/run", { command, attempt: row.attempt, scene: cubeScene || null }, true)}>{command === "compare" ? "Compare IK" : command === "replay" ? "MuJoCo Replay" : "Evaluate Cube"}</Button>)}</div>}
+            {Boolean(row.trim_end_s) && <p>Dataset tail excluded · {row.trim_end_s} s</p>}
+            <div className="flex flex-wrap gap-2">
+              {((status.settings.mode === "mocopi" && row.status === "converted") ||
+                (status.settings.mode === "human-gripper" && row.quality?.passes && row.reference)) &&
+                <Button size="sm" variant="outline" disabled={busy || isRunning || job?.status === "running"}
+                  onClick={() => void run("/sessions/" + id + "/evaluation/run", { command: "compare", attempt: row.attempt }, true)}>IK 比較</Button>}
+              {row.plan && (["replay", "cube"] as const).map(command => <Button key={command}
+                size="sm" variant="outline" disabled={busy || isRunning || job?.status === "running" || (command === "cube" && !cubeScene)}
+                onClick={() => void run("/sessions/" + id + "/evaluation/run", { command, attempt: row.attempt, scene: cubeScene || null }, true)}>
+                {command === "replay" ? "MuJoCo Replay" : "Evaluate Cube"}
+              </Button>)}
+              {status.settings.mode === "human-gripper" && row.plan && row.status === "converted" &&
+                <Button size="sm" variant="outline" disabled={busy || isRunning || status.settings.fake || job?.status === "running"}
+                  title={status.settings.fake ? "実機再生には実収録が必要です" : undefined}
+                  onClick={() => setHardwareAttempt(row.attempt)}>実機再生</Button>}
+            </div>
           </div>
         </details>)}
         {status?.dataset && episode && <EpisodeViewer key={episode.episode_index} simulationOnly
@@ -450,8 +473,58 @@ export default function MocopiRecording() {
           {Array.isArray((job.result as { files?: string[] } | undefined)?.files) &&
             <ul className="flex gap-3 py-2">{(job.result as { files: string[] }).files.map(name =>
               <li key={name}><a className="underline" href={baseUrl + root + "/jobs/" + jobId + "/files/" + name}>{name.split("/").pop()}</a></li>)}</ul>}
-          {job.result != null && <pre className="mt-2 max-h-64 overflow-auto text-xs">{JSON.stringify(job.result, null, 2)}</pre>}</div>}
+          {job.result != null && <>
+            <IKComparison result={job.result} artifactBase={baseUrl + root + "/jobs/" + jobId + "/files/"} />
+            <details><summary>Job details</summary><pre className="mt-2 max-h-64 overflow-auto text-xs">{JSON.stringify(job.result, null, 2)}</pre></details>
+          </>}</div>}
       </section>
+      {id && <HardwareReplayDialog key={id} api={api} baseUrl={baseUrl} session={id} attempt={hardwareAttempt}
+        close={() => setHardwareAttempt(null)} />}
     </main>
   );
+}
+
+
+type IKStats = { rmse?: number; p95?: number; max?: number };
+type ArmMetrics = {
+  position_error_m?: IKStats; orientation_error_deg?: IKStats; upper_arm_direction_error_deg?: IKStats; success_rate?: number;
+  ik_success_rate?: number; stats?: Record<string, IKStats>; velocity_deg_s?: IKStats;
+  acceleration_deg_s2?: IKStats; jerk_deg_s3?: IKStats;
+};
+function IKComparison({ result, artifactBase }: { result: unknown; artifactBase: string }) {
+  const comparison = result as { attempt?: number; plot?: string; metrics?: Record<string, {
+    arms?: Record<string, ArmMetrics>; left?: ArmMetrics; right?: ArmMetrics; collision_rate?: number; ik_time_ms?: IKStats;
+  }> };
+  if (!comparison.metrics) return null;
+  const number = (x?: number | null) => x == null ? "—" : x.toFixed(2);
+  const columns = ["IK", "Arm", "TCP RMSE (mm)", "TCP P95 (mm)", "TCP max (mm)", "Orientation RMSE (°)",
+    "Upper arm RMSE (°)", "IK success (%)", "Contact (%)", "Velocity P95 (°/s)", "Acceleration P95 (°/s²)",
+    "Jerk P95 (°/s³)", "IK time P95 (ms)"];
+  return <div className="my-3 overflow-x-auto">
+    <table className="w-full border-collapse text-left text-xs tabular-nums">
+      <caption className="pb-2 text-left font-medium">IK比較結果{comparison.attempt != null && ` · テイク ${comparison.attempt + 1}`}</caption>
+      <thead><tr>{columns.map(column => <th key={column} scope="col" className="border-b p-2">{column}</th>)}</tr></thead>
+      <tbody>{Object.entries(comparison.metrics).flatMap(([mode, values]) =>
+        (["left", "right"] as const).map(side => {
+          const arm = values.arms?.[side] ?? values[side];
+          if (!arm) return null;
+          const position = (key: keyof IKStats) => arm.position_error_m?.[key] != null
+            ? arm.position_error_m[key]! * 1000 : arm.stats?.tcp_position_error_mm?.[key];
+          const rate = arm.success_rate ?? arm.ik_success_rate;
+          return <tr key={mode + side} className="border-b">
+            <th scope="row" className="whitespace-nowrap p-2 font-medium">{mode}</th><td className="p-2">{side}</td>
+            {[position("rmse"), position("p95"), position("max"),
+              arm.orientation_error_deg?.rmse ?? arm.stats?.tcp_orientation_error_deg?.rmse,
+              arm.upper_arm_direction_error_deg?.rmse ?? arm.stats?.upper_arm_orientation_error_deg?.rmse,
+              rate == null ? null : rate * 100,
+              values.collision_rate == null ? null : values.collision_rate * 100,
+              arm.velocity_deg_s?.p95 ?? arm.stats?.joint_speed_abs_deg_s?.p95,
+              arm.acceleration_deg_s2?.p95 ?? arm.stats?.joint_acceleration_abs_deg_s2?.p95,
+              arm.jerk_deg_s3?.p95, values.ik_time_ms?.p95,
+            ].map((value, index) => <td key={index} className="p-2">{number(value)}</td>)}
+          </tr>;
+        }))}</tbody>
+    </table>
+    {comparison.plot && <img className="mt-4 max-h-96 max-w-full rounded border" alt="IK 比較グラフ" src={artifactBase + comparison.plot} />}
+  </div>;
 }

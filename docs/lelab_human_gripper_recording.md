@@ -24,9 +24,10 @@ GUI は新しい Dataset を `HF_LEROBOT_HOME/<repo-id>` に保存します。Ra
 1. **Mocopi + HumanGripper** を選びます。Repo ID、Task、エピソード数（例 100）、エピソード時間（例 30 秒）、Reset 時間（例 10 秒）、FPS（例 30）を設定します。片腕収録は駐機腕 8 関節を CAD 度で入力します。
 2. **Devices and tracking** に IP、UDP ポート、Tracking Mode、カメラ解像度・FPS・FOURCC、エンコーダポート・校正ファイル・Sensor ID・Mount ID を入力します。利用できる場合は `/dev/serial/by-id/` のパスを使います。Mocopi とカメラ・エンコーダの状態表示はセッション開始後に更新されます。
 3. **Base reference marks** に `left X Y Z` または `right X Y Z` の行をメートル単位で3点以上入力します。通過済みの校正と同じ World Reference ID を使います。毎回、指定された基準点へ固定指外角で触れて **Mark contact** を押します。全点を採取してからタスクのタイマーが始まり、基準点と Reset 区間はタスクの映像から除外されます。
-4. **Start Recording** で開始します。ライブ表示は既存の With Camera MJCF の hand-6dof IK を使い、最終変換は設定した IK を実行します。プレビューと Raw の書き込みは別に働きます。物理プレビューの映像は実カメラです。MuJoCo Simulation のみ仮想カメラを Dataset に保存します。
-5. → は **Next Episode / Skip Reset**、← は **Re-record Episode**、Esc は **Stop Recording**、Space は **Pause / Resume** です。収録中の一時停止はそのテイクを保留資料として残し、再開すると連続した新しいテイクが始まります。基準点不一致、同期不合格、最終 IK の不合格は採用数に含めません。
-6. ブラウザを閉じてもサーバーで収録を継続します。終了・中断後は **Open a saved session → Resume Session** を使います。途中までを先に使う場合は **Convert Saved Episodes** を選びます。
+4. 必要なら **Exclude last seconds (s)** を設定します。既定値は0秒です。例えば Episode time が30秒で末尾が2秒なら、終了直前の約2秒を変換から外します。**Next Episode**（→）で早く切り上げた場合も、押す直前の指定秒数を除外します。Raw の映像・Pose・エンコーダは残ります。短く切り上げて変換に必要な長さを下回った場合は、テイクを棄却します。単発 CLI の `capture --trim-end` は、途中で `q` を押すと指定秒数のバッファを追加収録する動作です。
+5. **Start Recording** で開始します。ライブ表示は既存の With Camera MJCF の hand-6dof IK を使い、最終変換は設定した IK を実行します。プレビューと Raw の書き込みは別に働きます。物理プレビューの映像は実カメラです。MuJoCo Simulation のみ仮想カメラを Dataset に保存します。
+6. → は **Next Episode / Skip Reset**、← は **Re-record Episode**、Esc は **Stop Recording**、Space は **Pause / Resume** です。収録中の一時停止はそのテイクを保留資料として残し、再開すると連続した新しいテイクが始まります。基準点不一致、同期不合格、最終 IK の不合格は採用数に含めません。
+7. ブラウザを閉じてもサーバーで収録を継続します。終了・中断後は **Open a saved session → Resume Session** を使います。途中までを先に使う場合は **Convert Saved Episodes** を選びます。
 
 ## 変換とレビュー
 
@@ -34,10 +35,18 @@ GUI は新しい Dataset を `HF_LEROBOT_HOME/<repo-id>` に保存します。Ra
 - **Resume Dataset** は、互換性がある HumanGripper または MuJoCo Dataset に新しいセッションを追加します。FPS、カメラキーとサイズ、チャンネル名・順序、出所と状態の意味、With Camera モデルを確認します。HumanGripper ではテイクごとに校正と World の検証結果を保存するので、適格な再校正後に追加できます。
 - Dataset 追加は別ディレクトリにコピーし、検証後に公開先へ切り替えます。空き容量には Dataset のコピーと新しい動画が入る余裕を確保します。異常終了後は同じセッションの Resume または Convert で再試行できます。最後に公開済みの Dataset と Raw は維持します。未完了のテイクは失敗として一覧に残ります。
 - 変換前は **Exclude from conversion** を使えます。変換済みの場合は採用したいテイクのチェックを残し、新しい Repo ID を入力して **Rebuild selected takes** を実行します。Raw と元の Dataset は保持します。
-- **Episode review** で採用・棄却理由、同期情報、IK 数値を確認します。**View video and channels** で既存の動画・状態・Action グラフを開けます。**Compare IK** は同じ Raw に5方式を適用します。**MuJoCo Replay** はそのテイクの Plan を運動学的に照合します。**Evaluate Cube** は [Cube シーン YAML](real_robot_evaluation.md) を指定して仮想の接触・把持・配置を評価します。
+- **Episode review** で採用・棄却理由、同期情報、IK 数値を確認します。**View video and channels** で既存の動画・状態・Action グラフを開けます。**IK 比較** は HumanGripper では同期済み Raw に絶対TCPの5方式、Mocopi 単独では変換済み Human Pose に従来の4方式を適用します。結果表と CSV・JSON・グラフを開けます。**MuJoCo Replay** はそのテイクの Plan を運動学的に照合します。**Evaluate Cube** は [Cube シーン YAML](real_robot_evaluation.md) を指定して仮想の接触・把持・配置を評価します。
 - **Review / Upload Dataset** から既存のアップロード画面へ進みます。必要に応じて **Private** を選び、送信先を確認してアップロードを明示的に実行します。収録と変換だけではアップロードしません。
 
 HumanGripper の `action` は次フレームの CAD 角、`observation.state` は現在フレームの合成 CAD 角です。順序は右7軸＋グリッパー、左7軸＋グリッパーの16チャンネルです。各エピソードの最初に時刻をリセットします。実測 Robot State として学習に混在させず、実機入力の単位・正規化・並びは利用するポリシーで確認してください。MuJoCo Simulation の Action は同フレームの仮想位置指令、State は動力学で得た仮想関節位置です。
+
+## LeLab から実機再生する
+
+1. 実収録から変換した HumanGripper のテイクを開き、**実機再生** を選びます。
+2. Robot ID、実測済みの Arm Mapping YAML と Gripper Limits YAML を指定します。机上校正では独立剛体検証の報告、片腕ではその Plan の合格済み Cube 報告も指定します。必要に応じて Follower 校正フォルダを指定し、測定した速度上限と再生倍率を入力します。
+3. **オフライン事前検証** を実行し、結果と `preflight.json` を確認します。シリアル接続は発生しません。
+4. 左右の Follower ポートを選び、操作者が現場で非常停止と開始姿勢を確認し、Robot ID を再入力して **実機再生を開始** を押します。開始時に同じファイルで事前検証を再実行します。
+5. 中断時には **実機再生を停止** を押します。通信が遮断された場合や緊急時は現場の非常停止を使用します。取得した `hardware-replay.json` は指令とフィードバックの記録です。物体操作の成功は現場で記録します。
 
 ## 同じエンジンを CLI から使う
 
@@ -52,7 +61,7 @@ mocopi-dataset --config config/mocopi/tracking.yaml record \
 mocopi-dataset verify --help
 ```
 
-設定 JSON の項目は `mode`（`mocopi`、`human-gripper`、`mujoco`）、`repo_id`、`task`、`reference_id`、`num_episodes`、`episode_time_s`、`reset_time_s`、`countdown_s`、`fps`、`calibration`、`accessories`、`side`、`park`、`ik_mode`、`conversion`、`reference_points`、`resume_dataset` などです。基準点の形式は `{"side":"left","robot_point_m":[x,y,z]}` です。同じ設定・フォルダで再開し、収録せず保存済みテイクを変換する場合は `--export-only` を付けます。端末操作は画面に表示されるキーを入力して Enter を押します。
+設定 JSON の項目は `mode`（`mocopi`、`human-gripper`、`mujoco`）、`repo_id`、`task`、`reference_id`、`num_episodes`、`episode_time_s`、`trim_end_s`、`reset_time_s`、`countdown_s`、`fps`、`calibration`、`accessories`、`side`、`park`、`ik_mode`、`conversion`、`reference_points`、`resume_dataset` などです。基準点の形式は `{"side":"left","robot_point_m":[x,y,z]}` です。同じ設定・フォルダで再開し、収録せず保存済みテイクを変換する場合は `--export-only` を付けます。端末操作は画面に表示されるキーを入力して Enter を押します。
 
 ## トラブルシューティング
 

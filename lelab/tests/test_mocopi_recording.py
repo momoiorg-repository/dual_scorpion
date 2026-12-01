@@ -63,3 +63,109 @@ def test_upload_managed_dataset_uses_existing_hub_adapter(tmp_path, monkeypatch)
     assert len(calls) == 1 and calls[0]["private"]
     assert "collision-aware" in calls[0]["dataset_description"]
     assert "synthetic CAD state" in calls[0]["dataset_description"]
+
+
+def test_hardware_replay_requires_an_exact_review_and_manual_confirmation(tmp_path, monkeypatch):
+    import time
+
+    from telegrip.mocopi.dataset import gripper_hardware
+
+    from lelab import mocopi_recording as lab, replay
+
+    monkeypatch.setattr(lab, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(lab, "_jobs", {})
+    monkeypatch.setattr(lab, "_replay_preflights", {})
+    monkeypatch.setattr(lab, "_manager", lambda _id: SimpleNamespace(config={}))
+    monkeypatch.setattr(lab, "_device", lambda value, _kind: value)
+    monkeypatch.setattr(
+        lab,
+        "_replay_inputs",
+        lambda *_: (
+            {},
+            {},
+            {
+                "mapping": "mapping",
+                "limits": "limits",
+                "calibration_dir": None,
+            },
+        ),
+    )
+    report = {"status": "offline_checks_passed", "issues": []}
+    monkeypatch.setattr(lab, "_prepare_replay", lambda *_: dict(report))
+    calls = []
+    started = replay.threading.Event()
+
+    def execute(*args, cancelled, **kwargs):
+        calls.append((args, kwargs))
+        started.set()
+        deadline = time.monotonic() + 4
+        while not cancelled() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert cancelled()
+        return {"status": "aborted", "reason": "Replay stopped by operator", "commands_sent": 0}
+
+    monkeypatch.setattr(gripper_hardware, "execute", execute)
+    app = FastAPI()
+    app.include_router(lab.router)
+    client = TestClient(app)
+
+    def await_job(id):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            result = client.get("/mocopi-recording/jobs/" + id).json()
+            if result["status"] != "running":
+                return result
+            time.sleep(0.01)
+        raise AssertionError("Job did not finish")
+
+    url = "/mocopi-recording/sessions/one/hardware"
+    inputs = {
+        "attempt": 2,
+        "robot_id": "unit-test",
+        "mapping": "mapping",
+        "limits": "limits",
+        "speed_deg_s": 5,
+        "gripper_speed_percent_s": 10,
+        "speed_factor": 0.3,
+    }
+    start = {
+        "confirm_robot": "unit-test",
+        "confirm_ready": True,
+        "left_port": "/dev/mock-left",
+        "right_port": "/dev/mock-right",
+        "control_hz": 25,
+    }
+    assert client.post(url + "/start", json={**start, "preflight_id": "0" * 32}).status_code == 400
+    approval = client.post(url + "/preflight", json=inputs).json()["id"]
+    assert await_job(approval)["result"]["replay_status"] == "offline_checks_passed"
+    assert calls == []
+    assert (
+        client.post(
+            url + "/start", json={**start, "preflight_id": approval, "confirm_ready": False}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            url + "/start", json={**start, "preflight_id": approval, "confirm_robot": "other"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            url + "/start", json={**start, "preflight_id": approval, "right_port": start["left_port"]}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/mocopi-recording/sessions/other/hardware/start", json={**start, "preflight_id": approval}
+        ).status_code
+        == 400
+    )
+    moving_id = client.post(url + "/start", json={**start, "preflight_id": approval}).json()["id"]
+    assert started.wait(3)
+    assert client.post("/mocopi-recording/jobs/" + moving_id + "/stop-replay", json={}).json()["success"]
+    assert await_job(moving_id)["result"]["replay_status"] == "aborted"
+    assert len(calls) == 1 and calls[0][1]["control_hz"] == 25
+    assert client.post(url + "/start", json={**start, "preflight_id": approval}).status_code == 400

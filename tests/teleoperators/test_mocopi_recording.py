@@ -256,3 +256,39 @@ def test_receive_detects_world_reset():
     device.poll()
     with pytest.raises(ValueError, match="World reference"):
         device.poll()
+
+
+def test_managed_trim_keeps_archives_and_omits_tail_from_alignment(tmp_path):
+    from telegrip.mocopi.dataset import gripper_pipeline
+    from telegrip.mocopi.dataset.session import Session, aligned_segments
+
+    from tests.teleoperators.test_human_gripper_pipeline import _raw_session
+
+    initial = pose()
+    raw = _raw_session(
+        tmp_path / "raw",
+        [{"left": initial, "right": initial} for _ in range(12)],
+        {"left": initial, "right": initial},
+        active=("left",),
+    )
+    path = raw.root / "camera.jsonl"
+    camera_bytes = path.read_bytes()
+    ticks = (raw.root / "gripper_left.jsonl").read_bytes()
+    settings = RecordingSettings(
+        "mocopi", "local/test-tail", "Cube", "reference", episode_time_s=1, trim_end_s=0.10
+    )
+    rec = EpisodeRecorder({}, settings, tmp_path / "session", tmp_path / "dataset")
+    rec.task_start = 0
+    row = {"raw": str(raw.root)}
+    rec._validate(row)
+    trimmed = Session(raw.root)
+    assert row["trim_end_s"] == 0.10
+    assert trimmed.usable_end_s == pytest.approx(raw.camera_times[-1] - 0.10)
+    assert path.read_bytes() == camera_bytes
+    assert (raw.root / "gripper_left.jsonl").read_bytes() == ticks
+    assert len(trimmed.camera) < len(raw.camera)
+    assert gripper_pipeline._stream(trimmed, "gripper_left")[1][-1] <= trimmed.usable_end_s
+    segments, _ = aligned_segments(trimmed, 30, 0.06)
+    assert segments[0][-1]["grid_s"] <= trimmed.usable_end_s + 1e-9
+    with pytest.raises(ValueError, match="shorter than episode"):
+        RecordingSettings("mocopi", "local/test-tail", "Cube", "reference", episode_time_s=1, trim_end_s=1)

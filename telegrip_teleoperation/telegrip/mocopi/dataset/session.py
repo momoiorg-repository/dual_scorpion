@@ -61,6 +61,7 @@ class Session:
         usable_end_s = self.meta.get("usable_end_s") if trim_end_s > 0 else None
         if trim_end_s < 0 or (trim_end_s > 0 and not np.isfinite(usable_end_s)):
             raise ValueError("Invalid end-trim metadata")
+        self.usable_end_s = usable_end_s
         self.intrinsics = None
         if self.meta["camera"].get("intrinsics_sha256"):
             intrinsic_path = self.root / "intrinsics.yaml"

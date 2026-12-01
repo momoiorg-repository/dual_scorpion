@@ -37,6 +37,19 @@ def _count_rows_until(path, end_s):
         return sum(json.loads(line)["timestamp_s"] <= end_s for line in file if line.strip())
 
 
+def set_usable_end(root, metadata, *, end_s, trim_end_s):
+    """Mark the usable time window of a fully archived take."""
+    metadata.update(usable_end_s=end_s, trim_end_s=trim_end_s)
+    for stream in ("camera", "mocopi", "slam"):
+        path = root / f"{stream}.jsonl"
+        if path.is_file():
+            metadata[f"usable_{stream}_frames"] = _count_rows_until(path, end_s)
+    path = root / "session.json"
+    staged = path.with_suffix(".json.tmp")
+    staged.write_text(json.dumps(metadata, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+    staged.replace(path)
+
+
 class FakeCamera:
     """Timed and visibly synthetic input for exercising the complete pipeline."""
 

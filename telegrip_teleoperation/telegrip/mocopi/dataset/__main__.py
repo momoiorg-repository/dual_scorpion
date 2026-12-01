@@ -32,7 +32,7 @@ def parser():
         "--trim-end",
         type=float,
         default=0,
-        help="Seconds recorded after q or the maximum duration, then discarded from usable data",
+        help="Exclude this tail from a timed capture; after q, archive this much extra footage outside the usable window",
     )
     capture.add_argument("--task", required=True, help="Description of the demonstrated task")
     capture.add_argument("--camera", type=camera_device, help="Camera index or device path")

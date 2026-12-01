@@ -107,7 +107,7 @@ def schedule():
         },
     }
 
-    def stream(robot, active=replay.SIDES, transition=lambda a, b: None):
+    def stream(robot, active=replay.SIDES, transition=lambda a, b: None, cancelled=None):
         return replay.stream(
             robot,
             native,
@@ -121,6 +121,7 @@ def schedule():
             check_transition=transition,
             clock=clock.now,
             wait=clock.wait,
+            cancelled=cancelled,
         )
 
     return clock, stream
@@ -154,6 +155,18 @@ def test_aborts_on_gripper_current_or_missing_command_echo(schedule, fault):
     right = MockMotorBus("right", clock.now)
     result = playback(SimpleNamespace(left_bus=left, right_bus=right))
     assert result["status"] == "aborted"
+    assert left.cut_gripper and right.cut_gripper
+    assert not left.is_connected and not right.is_connected
+    assert all("gripper" not in bus.writes[-1][1] for bus in (left, right))
+
+
+def test_operator_stop_quiets_mock_motors_in_the_middle_of_playback(schedule):
+    clock, playback = schedule
+    left, right = (MockMotorBus(side, clock.now) for side in replay.SIDES)
+    result = playback(SimpleNamespace(left_bus=left, right_bus=right), cancelled=lambda: clock.now() >= 0.05)
+    assert result["status"] == "aborted"
+    assert result["reason"] == "Replay stopped by operator"
+    assert result["commands_sent"] == 1
     assert left.cut_gripper and right.cut_gripper
     assert not left.is_connected and not right.is_connected
     assert all("gripper" not in bus.writes[-1][1] for bus in (left, right))
