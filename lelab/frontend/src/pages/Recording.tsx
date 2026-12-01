@@ -37,6 +37,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+import MocopiRecording from "@/components/recording/MocopiRecording";
 import RecordingCameraFeed from "@/components/control/RecordingCameraFeed";
 import { CameraRequest, recordingCameraWindows } from "@/lib/cameraConfig";
 
@@ -80,7 +81,7 @@ interface BackendStatus {
   };
 }
 
-const Recording = () => {
+const LegacyRecording = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -901,4 +902,7 @@ const Recording = () => {
   );
 };
 
-export default Recording;
+export default function Recording() {
+  const location = useLocation();
+  return location.state?.recordingConfig ? <LegacyRecording /> : <MocopiRecording />;
+}

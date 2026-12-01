@@ -40,6 +40,11 @@ def verify_dataset(dataset_path, sample_frames=8, *, config=None):
 
         result = verify_human_gripper(root, config=config)
         return {"ok": True, "kind": "human_gripper", "errors": [], **result}
+    if (root / "meta/scorpion_simulation.json").is_file():
+        from .simulation_recording import verify_dataset as verify_simulation
+        from .with_camera_cad import MJCF
+
+        return verify_simulation(root, config=config or {"robot": {"mujoco_full_model": str(MJCF)}})
     human_meta, joint_meta = (
         root / "meta" / "mocopi_dataset.json",
         root / "meta" / "mocopi_joint_dataset.json",
@@ -101,14 +106,12 @@ def verify_dataset(dataset_path, sample_frames=8, *, config=None):
         )
         check(
             "ik_failures_not_hidden",
-            isinstance(validation.get("ik_failure_frames"), list)
-            and not validation["ik_failure_frames"],
+            isinstance(validation.get("ik_failure_frames"), list) and not validation["ik_failure_frames"],
             validation.get("ik_failure_frames"),
         )
         check(
             "collision_failures_not_hidden",
-            isinstance(validation.get("collision_frames"), list)
-            and not validation["collision_frames"],
+            isinstance(validation.get("collision_frames"), list) and not validation["collision_frames"],
             validation.get("collision_frames"),
         )
         retarget = manifest.get("retarget_validation", {})
@@ -120,8 +123,7 @@ def verify_dataset(dataset_path, sample_frames=8, *, config=None):
         )
         check(
             "initial_alignment_limitation_reported",
-            retarget.get("verification", {}).get("initial_absolute_alignment")
-            == "not_externally_measured",
+            retarget.get("verification", {}).get("initial_absolute_alignment") == "not_externally_measured",
             retarget.get("verification", {}).get("initial_absolute_alignment"),
         )
         # A dataset from the unmeasured CAD preview must never claim hardware replay.

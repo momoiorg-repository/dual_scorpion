@@ -116,3 +116,7 @@ gh run list --workflow lerobot-lelab.yml --branch "$(git branch --show-current)"
 ```
 
 ROS の pytest プラグインを読み込む端末では、テストコマンドの先頭に `env -u PYTHONPATH` を付けます。通常 CI は Ubuntu、CPU、Mock を使います。実機を使用する検証と GPU 学習は現場で実施します。[GitHub Actions の実行履歴](https://github.com/momoiorg-repository/dual_scorpion/actions/workflows/lerobot-lelab.yml)
+
+## Mocopi・HumanGripper・MuJoCo の複数エピソード収録
+
+Recording ダイアログから **Mocopi, HumanGripper or MuJoCo recording** を開きます。機器設定、机上校正、With Camera プレビュー、エピソードの撮り直しと再開、変換・レビューの手順は [LeLab 収録ガイド](lelab_human_gripper_recording.md) にあります。

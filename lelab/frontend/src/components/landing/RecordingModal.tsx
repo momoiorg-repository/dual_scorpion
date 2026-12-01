@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -106,6 +107,12 @@ const RecordingModal: React.FC<RecordingModalProps> = ({
             )}
           </DialogDescription>
 
+          {!appendTo && (
+            <Link to="/recording" onClick={() => onOpenChange(false)}
+              className="block rounded-md border border-gray-700 px-3 py-2 text-center text-sm text-slate-100 hover:bg-gray-800">
+              Mocopi, HumanGripper or MuJoCo recording
+            </Link>
+          )}
           <div className="grid grid-cols-1 gap-6">
             <div className="space-y-4">
               <h3 className="text-lg font-semibold text-white border-b border-gray-700 pb-2">

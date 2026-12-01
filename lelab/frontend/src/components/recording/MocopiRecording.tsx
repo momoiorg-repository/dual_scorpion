@@ -1,0 +1,457 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { useApi } from "@/contexts/ApiContext";
+import TableCalibrationMeasurements from "./TableCalibrationMeasurements";
+import EpisodeViewer from "@/components/dataset/EpisodeViewer";
+import { getEpisode, type EpisodeDetail } from "@/lib/datasetApi";
+import UrdfViewer from "@/components/UrdfViewer";
+
+type Camera = { device: string | number; width: number; height: number; fps: number; fourcc: string };
+type Gripper = { port: string; motor_calibration: string; sensor_id: string; mount_id: string };
+type Mode = "mocopi" | "human-gripper" | "mujoco";
+type Config = {
+  mode: Mode; repo_id: string; task: string; reference_id: string; num_episodes: number;
+  episode_time_s: number; reset_time_s: number; countdown_s: number; fps: number;
+  calibration: string; side: string; park: string; obstacles: string; ik_mode: string;
+  conversion: string; reference_points: string; reference_time_s: number; preview: boolean; fake: boolean; resume_dataset: boolean;
+  host: string; port: number; source_ip: string; tracking_mode: string; camera: Camera;
+  grippers: Record<string, Gripper>; wrist_cameras: Record<string, Camera>;
+};
+type Attempt = {
+  attempt: number; status: string; reason?: string; raw: string; duration_s?: number;
+  frame_count?: number; dataset_episode_index?: number; calibration_id?: string;
+  metrics?: unknown; quality?: unknown; plan?: string;
+};
+type Preview = {
+  joints?: Record<string, number>; images?: Record<string, string>;
+  tcp?: Record<string, { position_error_m: number; orientation_error_deg: number }>;
+  contacts?: unknown[]; ik_mode?: string; error?: string; updated_at?: number;
+};
+type Status = {
+  id: string; current_phase: string; recording_active: boolean; current_episode: number;
+  total_episodes: number; attempted_episodes: number; saved_episodes: number;
+  converted_episodes: number; rejected_episodes: number; failed_episodes: number;
+  remaining_s: number | null; phase_elapsed_seconds: number; reference_index: number;
+  reference_required: number; episodes: Attempt[]; error: string | null; disk_free_bytes: number;
+  preview: Preview; device_status: Record<string, { hz: number; age_s: number; count?: number; physical_deg?: number; joint_deg?: number; gaps?: number; invalid?: number; bones?: number[]; error?: string; epoch?: number; read_duration_s?: number }>;
+  dataset: { repo_id: string; episodes: number; path: string } | null;
+  settings: { repo_id: string; task: string; fps: number; mode: Mode; raw_only?: boolean; reference_points: { side: string; robot_point_m: number[] }[] };
+};
+type Stored = { id: string; phase: string; saved_episodes: number; settings: Status["settings"] };
+type Calibration = { path: string; calibration_id: string; evidence: string; sides: string[]; world: { reference_id: string } };
+
+const cameraDefaults: Camera = { device: "/dev/video0", width: 640, height: 480, fps: 30, fourcc: "MJPG" };
+const fallback: Config = {
+  mode: "human-gripper", repo_id: "local/hg-run", task: "Pick and place the cube", reference_id: "",
+  num_episodes: 10, episode_time_s: 30, reset_time_s: 10, countdown_s: 3, fps: 30,
+  calibration: "", side: "left", park: "0 0 0 0 0 0 0 0", obstacles: "", ik_mode: "collision-aware",
+  conversion: "batch", reference_points: "", reference_time_s: 40, preview: true, fake: false, resume_dataset: false,
+  host: "0.0.0.0", port: 12351, source_ip: "", tracking_mode: "upper_body",
+  camera: cameraDefaults, grippers: {}, wrist_cameras: {},
+};
+const inputStyle = "min-w-0 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm";
+const panel = "rounded-xl border border-border bg-card p-5";
+const fields = "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="grid gap-1.5 text-sm text-muted-foreground"><span>{label}</span>{children}</label>;
+}
+function loadConfig(): Config {
+  try { return { ...fallback, ...JSON.parse(localStorage.getItem("lelab.mocopi.settings") || "{}") }; }
+  catch { return fallback; }
+}
+const keyboardAction = (phase: string, key: string) => {
+  if (key === "Escape" && ["recording", "countdown", "resetting", "paused", "validating", "saving", "converting", "preparing"].includes(phase)) return "stop";
+  if (key === "ArrowRight" && ["recording", "resetting", "countdown"].includes(phase)) return "next";
+  if (key === "ArrowLeft" && phase === "recording") return "rerecord";
+  if (key === " " && ["recording", "resetting", "countdown", "paused"].includes(phase)) return phase === "paused" ? "resume" : "pause";
+  return null;
+};
+
+export default function MocopiRecording() {
+  const { baseUrl, fetchWithHeaders } = useApi();
+  const navigate = useNavigate();
+  const [cfg, setCfg] = useState(loadConfig);
+  const [id, setId] = useState(localStorage.getItem("lelab.mocopi.session") || "");
+  const [status, setStatus] = useState<Status | null>(null);
+  const [sessions, setSessions] = useState<Stored[]>([]);
+  const [calibrations, setCalibrations] = useState<Calibration[]>([]);
+  const [ports, setPorts] = useState<string[]>([]);
+  const [cameraOptions, setCameraOptions] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [calibrationJob, setCalibrationJob] = useState({ command: "cad", side: "left", closed_cad_deg: "", fit: "", validation: "", recipe: "", measurement: "" });
+  const [jobId, setJobId] = useState("");
+  const [job, setJob] = useState<{ status: string; result?: unknown; error?: string } | null>(null);
+  const [cubeScene, setCubeScene] = useState("");
+  const [rebuildRepo, setRebuildRepo] = useState("");
+  const [selectedTakes, setSelectedTakes] = useState<number[]>([]);
+  const [episode, setEpisode] = useState<EpisodeDetail | null>(null);
+  const reviewEpisode = useCallback((repoId: string, index: number) => {
+    void getEpisode(baseUrl, fetchWithHeaders, repoId, index)
+      .then(setEpisode).catch(e => setError(e.message));
+  }, [baseUrl, fetchWithHeaders]);
+  const [calibrationData, setCalibrationData] = useState<unknown>(null);
+
+  const api = useCallback(async <T,>(path: string, body?: unknown): Promise<T> => {
+    const response = await fetchWithHeaders(baseUrl + path, body === undefined ? undefined : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : JSON.stringify(result.detail));
+    return result as T;
+  }, [baseUrl, fetchWithHeaders]);
+  const root = "/mocopi-recording";
+  const refresh = useCallback(() => {
+    void api<Stored[]>(root + "/sessions").then(setSessions).catch(e => setError(e.message));
+    void api<Calibration[]>(root + "/calibrations").then(setCalibrations).catch(e => setError(e.message));
+  }, [api]);
+  useEffect(refresh, [refresh]);
+  useEffect(() => { localStorage.setItem("lelab.mocopi.settings", JSON.stringify(cfg)); }, [cfg]);
+  useEffect(() => {
+    localStorage.setItem("lelab.mocopi.session", id);
+    setEpisode(null);
+    setSelectedTakes([]);
+    if (!id) return;
+    let stopped = false;
+    let pending = false;
+    const poll = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const next = await api<Status>(root + "/sessions/" + id);
+        if (!stopped) setStatus(next);
+      } catch (e) { if (!stopped) setError(String(e)); }
+      finally { pending = false; }
+    };
+    void poll();
+    const interval = window.setInterval(poll, 350);
+    return () => { stopped = true; window.clearInterval(interval); };
+  }, [api, id]);
+  useEffect(() => {
+    if (!jobId) return;
+    const interval = window.setInterval(() => {
+      void api<{ status: string; result?: unknown; error?: string }>(root + "/jobs/" + jobId).then(next => {
+        setJob(next);
+        if (next.status !== "running") { window.clearInterval(interval); refresh(); }
+      }).catch(e => setError(e.message));
+    }, 450);
+    return () => window.clearInterval(interval);
+  }, [api, jobId, refresh]);
+
+  function set<K extends keyof Config>(key: K, value: Config[K]) {
+    setCfg(old => ({ ...old, [key]: value }));
+  }
+  const run = useCallback(async (path: string, body: unknown, useJob = false) => {
+    setBusy(true); setError("");
+    try {
+      const result = await api<Status>(root + path, body);
+      if (useJob) { setJob({ status: "running" }); setJobId(result.id); }
+      else { setId(result.id); setStatus(result); refresh(); }
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }, [api, refresh]);
+  const phase = status?.current_phase;
+  useEffect(() => {
+    if (!id || !phase) return;
+    const keydown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (event.repeat || event.ctrlKey || event.metaKey ||
+          target?.closest("input, textarea, select, button, [contenteditable], [role='textbox']")) return;
+      const action = keyboardAction(phase, event.key);
+      if (action) { event.preventDefault(); void run("/sessions/" + id + "/" + action, {}); }
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [id, phase, run]);
+  function start() {
+    try {
+      if (cfg.mode === "mujoco") {
+        const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
+        void run("/start", { ...rest, reference_id: "virtual", reference_points: [], fake: false,
+          grippers: {}, wrist_cameras: {} });
+        return;
+      }
+      const marks = cfg.reference_points.trim().split("\n").filter(Boolean).map(row => {
+        const [side, ...xyz] = row.trim().split(/[\s,]+/);
+        if (!["left", "right"].includes(side) || xyz.length !== 3 || xyz.some(value => !Number.isFinite(Number(value)))) {
+          throw new Error("Enter each reference mark as: left X Y Z, in metres.");
+        }
+        return { side, robot_point_m: xyz.map(Number) };
+      });
+      const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
+      void run("/start", { ...rest, calibration: calibration || null, obstacles: obstacles || null,
+        source_ip: source_ip || null, side: side || null, park: side ? park.trim().split(/\s+/).map(Number) : null,
+        reference_points: marks });
+    } catch (e) { setError((e as Error).message); }
+  }
+  function captureCalibrationTake() {
+    const { park, calibration, source_ip, side, obstacles, ...rest } = cfg;
+    void run("/start", { ...rest, mode: "mocopi", raw_only: true, repo_id: "local/calibration-raw",
+      num_episodes: 1, resume_dataset: false, wrist_cameras: {}, grippers: {}, reference_points: [],
+      source_ip: source_ip || null });
+  }
+  const control = (name: string) => void run("/sessions/" + id + "/" + name, {});
+  const calibrationFields = {
+    cad: ["closed_cad_deg"], pivot: ["fit", "validation"], calibrate: ["recipe", "fit", "validation", "closed_cad_deg"], rigidity: ["measurement"],
+  }[calibrationJob.command] ?? [];
+  const cameraForm = (name: string, value: Camera, change: (next: Camera) => void) => (
+    <div className="space-y-3">
+      <h3 className="text-sm font-medium">{name}</h3>
+      <div className={fields}>
+        <Field label="Camera device"><input list="mc-camera-options" className={inputStyle} value={value.device}
+          onChange={e => change({ ...value, device: /^\d+$/.test(e.target.value) ? Number(e.target.value) : e.target.value })} /></Field>
+        {(["width", "height", "fps"] as const).map(key => <Field key={key} label={key}><input className={inputStyle} type="number" value={value[key]} onChange={e => change({ ...value, [key]: Number(e.target.value) })} /></Field>)}
+        <Field label="FOURCC"><input className={inputStyle} maxLength={4} value={value.fourcc} onChange={e => change({ ...value, fourcc: e.target.value })} /></Field>
+      </div>
+    </div>
+  );
+  const preview = status?.preview;
+  const [virtualTargets, setVirtualTargets] = useState<number[]>(Array(16).fill(0));
+  function setVirtualTarget(index: number, value: number) {
+    const targets = virtualTargets.map((joint, i) => i === index ? value : joint);
+    setVirtualTargets(targets);
+    void api(root + "/sessions/" + id + "/target/set", targets).catch(e => setError(e.message));
+  }
+  const isRunning = Boolean(status?.recording_active);
+  const selectedMark = status?.settings.reference_points?.[status.reference_index];
+  const busySetup = isRunning || busy;
+  return (
+    <main className="mx-auto max-w-[1500px] space-y-5 px-5 py-7 lg:px-9">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div><Link to="/" className="text-sm text-muted-foreground hover:underline">← LeLab</Link>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Recording</h1>
+          <p className="text-sm text-muted-foreground">Dual Scorpion With Camera · Simulation preview</p></div>
+        <div className="rounded-lg border px-3 py-2 text-sm">Robot motion disabled</div>
+      </header>
+      {(error || status?.error) && <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">{error || status?.error}</p>}
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(370px,0.85fr)_minmax(0,1.15fr)]">
+        <fieldset disabled={busySetup} className={panel + " min-w-0 space-y-4"}>
+          <h2 className="text-lg font-semibold">Recording settings</h2>
+          <Field label="Recording mode">
+            <select className={inputStyle} value={cfg.mode} onChange={e => e.target.value === "leader" ? navigate("/") : set("mode", e.target.value as Mode)}>
+              <option value="leader">Leader / Follower</option><option value="mocopi">Mocopi</option>
+              <option value="human-gripper">Mocopi + HumanGripper</option><option value="mujoco">MuJoCo Simulation</option>
+            </select>
+          </Field>
+          <Field label="Task"><input className={inputStyle} value={cfg.task} onChange={e => set("task", e.target.value)} /></Field>
+          <Field label="Dataset Repo ID"><input className={inputStyle} value={cfg.repo_id} onChange={e => set("repo_id", e.target.value)} /></Field>
+          <div className={fields}>{([
+            ["num_episodes", "Episodes"], ["episode_time_s", "Episode time (s)"], ["reset_time_s", "Reset time (s)"],
+            ["countdown_s", "Initial countdown (s)"], ["fps", "Dataset FPS"],
+          ] as const).map(([key, title]) => <Field key={key} label={title}><input className={inputStyle} type="number" step="any"
+            value={cfg[key]} onChange={e => set(key, Number(e.target.value))} /></Field>)}</div>
+          <div className="flex flex-wrap gap-3 text-sm">
+            <label><input className="mr-1" type="checkbox" checked={cfg.preview} onChange={e => set("preview", e.target.checked)} /> Preview</label>
+            {cfg.mode !== "mocopi" && <label><input className="mr-1" type="checkbox" checked={cfg.resume_dataset} onChange={e => set("resume_dataset", e.target.checked)} /> Resume Dataset</label>}
+            {cfg.mode === "mocopi" && <label><input className="mr-1" type="checkbox" checked={cfg.fake} onChange={e => set("fake", e.target.checked)} /> Fake inputs</label>}
+          </div>
+          {cfg.mode === "human-gripper" && <>
+            <Field label="Calibration JSON">
+              <input list="mc-calibrations" className={inputStyle} value={cfg.calibration} onChange={e => {
+                const found = calibrations.find(c => c.path === e.target.value);
+                setCfg(old => ({ ...old, calibration: e.target.value, reference_id: found?.world.reference_id ?? old.reference_id }));
+              }} />
+            </Field>
+            <datalist id="mc-calibrations">{calibrations.map(c => <option key={c.path} value={c.path}>{c.sides.join(" / ")} · {c.evidence}</option>)}</datalist>
+            <Button type="button" size="sm" variant="outline" disabled={!cfg.calibration} onClick={() =>
+              void api(root + "/calibration?path=" + encodeURIComponent(cfg.calibration)).then(setCalibrationData).catch(e => setError(e.message))}>Inspect calibration</Button>
+            {calibrationData !== null && <pre className="max-h-60 overflow-auto text-xs">{JSON.stringify(calibrationData, null, 2)}</pre>}
+            <div className={fields}>
+              <Field label="Active arms"><select className={inputStyle} value={cfg.side} onChange={e => set("side", e.target.value)}>
+                <option value="left">Left</option><option value="right">Right</option><option value="">Dual</option>
+              </select></Field>
+              <Field label="IK mode"><select className={inputStyle} value={cfg.ik_mode} onChange={e => set("ik_mode", e.target.value)}>
+                {["default", "position-only", "hand-6dof", "hand-6dof-upper-arm", "collision-aware"].map(k => <option key={k}>{k}</option>)}
+              </select></Field>
+              <Field label="Conversion"><select className={inputStyle} value={cfg.conversion} onChange={e => set("conversion", e.target.value)}>
+                <option value="batch">Capture first</option><option value="episode">Each episode</option>
+              </select></Field>
+            </div>
+            {cfg.side && <Field label="Idle arm · 8 CAD degrees"><input className={inputStyle} value={cfg.park} onChange={e => set("park", e.target.value)} /></Field>}
+            <Field label="World reference ID"><input className={inputStyle} value={cfg.reference_id} onChange={e => set("reference_id", e.target.value)} /></Field>
+            <Field label="Base reference marks · side and XYZ in metres">
+              <textarea className={inputStyle} rows={3} placeholder={"left X Y Z\nleft X Y Z\nleft X Y Z"} value={cfg.reference_points} onChange={e => set("reference_points", e.target.value)} />
+            </Field>
+            <Field label="Reference time limit (s)"><input className={inputStyle} type="number" value={cfg.reference_time_s}
+              onChange={e => set("reference_time_s", Number(e.target.value))} /></Field>
+            <Field label="Static workcell YAML"><input className={inputStyle} value={cfg.obstacles} onChange={e => set("obstacles", e.target.value)} /></Field>
+          </>}
+          {cfg.mode === "mocopi" && <Field label="World reference ID"><input className={inputStyle} value={cfg.reference_id} onChange={e => set("reference_id", e.target.value)} /></Field>}
+          <details className="space-y-4 rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm font-medium">Devices and tracking</summary>
+            <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => {
+              void api<{ ports: { port?: string; device?: string }[] | string[] }>(root + "/serial-ports").then(r => setPorts(r.ports.map(p => typeof p === "string" ? p : p.port ?? p.device ?? ""))).catch(e => setError(e.message));
+            }}>List serial ports</Button><Button size="sm" variant="outline" onClick={() => {
+              void api<{ cameras: { id?: string | number; device?: string }[] }>("/available-cameras").then(r => setCameraOptions((r.cameras ?? []).map(c => String(c.device ?? c.id)))).catch(e => setError(e.message));
+            }}>List cameras</Button></div>
+            <datalist id="mc-port-options">{ports.map(p => <option key={p} value={p} />)}</datalist>
+            <datalist id="mc-camera-options">{cameraOptions.map(p => <option key={p} value={p} />)}</datalist>
+            <div className={fields}>
+              <Field label="UDP listen IP"><input className={inputStyle} value={cfg.host} onChange={e => set("host", e.target.value)} /></Field>
+              <Field label="UDP port"><input className={inputStyle} type="number" value={cfg.port} onChange={e => set("port", Number(e.target.value))} /></Field>
+              <Field label="Sender IP (optional)"><input className={inputStyle} value={cfg.source_ip} onChange={e => set("source_ip", e.target.value)} /></Field>
+              <Field label="Tracking mode"><select className={inputStyle} value={cfg.tracking_mode} onChange={e => set("tracking_mode", e.target.value)}><option value="upper_body">Upper body</option><option value="standard">Standard</option></select></Field>
+            </div>
+            {cameraForm("Head camera", cfg.camera, c => set("camera", c))}
+            {cfg.mode === "human-gripper" && ["left", "right"].map(side => {
+              if (cfg.side && cfg.side !== side) return null;
+              const gripper = cfg.grippers[side] ?? { port: "", motor_calibration: "", sensor_id: "", mount_id: "" };
+              return <div key={side} className="space-y-3 border-t pt-3">
+                <h3 className="text-sm font-medium">{side} HumanGripper</h3>
+                <div className={fields}>{Object.entries(gripper).map(([k, v]) => <Field key={k} label={k.replace(/_/g, " ")}>
+                  <input className={inputStyle} list={k === "port" ? "mc-port-options" : undefined} value={v}
+                    onChange={e => set("grippers", { ...cfg.grippers, [side]: { ...gripper, [k]: e.target.value } })} /></Field>)}</div>
+                <label className="text-sm"><input className="mr-1" type="checkbox" checked={Boolean(cfg.wrist_cameras[side])}
+                  onChange={e => { const next = { ...cfg.wrist_cameras }; if (e.target.checked) next[side] = cameraDefaults; else delete next[side]; set("wrist_cameras", next); }} /> Wrist camera</label>
+                {cfg.wrist_cameras[side] && cameraForm(side + " wrist", cfg.wrist_cameras[side], c => set("wrist_cameras", { ...cfg.wrist_cameras, [side]: c }))}
+              </div>;
+            })}
+          </details>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={start}>Start Recording</Button>
+            <select aria-label="Recover recording" className={inputStyle} value={id} onChange={e => { setStatus(null); setId(e.target.value); }}>
+              <option value="">Open a saved session</option>
+              {sessions.map(s => <option key={s.id} value={s.id}>{s.settings.repo_id} · {s.saved_episodes} · {s.phase}</option>)}
+            </select>
+          </div>
+        </fieldset>
+        <div className="space-y-5">
+          <section className={panel + " space-y-4"}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">Episode progress</h2>
+              <span className="rounded-full border bg-muted px-3 py-1 text-xs uppercase tracking-wide">{phase ?? "idle"}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 md:grid-cols-6">
+              {[
+                ["Episode", status ? status.current_episode + "/" + status.total_episodes : "—"],
+                ["Attempted", status?.attempted_episodes ?? 0], ["Saved", status?.saved_episodes ?? 0],
+                ["Rejected", status?.rejected_episodes ?? 0], ["Converted", status?.converted_episodes ?? 0],
+                ["Failed", status?.failed_episodes ?? 0],
+              ].map(([name, amount]) => <div key={name} className="rounded-lg border p-2"><p className="text-xs text-muted-foreground">{name}</p><p className="text-xl tabular-nums">{amount}</p></div>)}
+            </div>
+            <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
+              {status?.remaining_s != null && <span>Remaining {status.remaining_s.toFixed(1)} s</span>}
+              {status && <span>Disk free {(status.disk_free_bytes / 1e9).toFixed(1)} GB</span>}
+              <span>Right / Left / Esc · Space pauses</span>
+            </div>
+            {selectedMark && phase === "recording" && <div className="flex items-center gap-3 rounded-md border border-amber-600/50 p-3 text-sm">
+              <span>Touch mark {status.reference_index + 1}/{status.reference_required} · {selectedMark.side} · {selectedMark.robot_point_m.join(", ")} m</span>
+              <Button size="sm" onClick={() => control("mark")}>Mark contact</Button>
+            </div>}
+            <div className="flex flex-wrap gap-2">
+              {isRunning && <>
+                <Button variant="outline" disabled={busy || !["recording","countdown","resetting"].includes(phase!)} onClick={() => control("next")}>{phase === "resetting" ? "Skip Reset" : "Next Episode"}</Button>
+                <Button variant="outline" disabled={busy || phase !== "recording"} onClick={() => control("rerecord")}>Re-record Episode</Button>
+                <Button variant="outline" disabled={busy || !["recording","countdown","resetting","paused"].includes(phase!)} onClick={() => control(phase === "paused" ? "resume" : "pause")}>{phase === "paused" ? "Resume" : "Pause"}</Button>
+                <Button variant="destructive" disabled={busy} onClick={() => control("stop")}>Stop Recording</Button>
+              </>}
+              {!isRunning && status && <>
+                <Button variant="outline" onClick={() => control("restart")}>Resume Session</Button>
+                <Button variant="outline" disabled={status.settings.raw_only || status.saved_episodes === status.converted_episodes} onClick={() => control("export")}>Convert Saved Episodes</Button>
+              </>}
+              {!isRunning && status?.dataset && <Button variant="outline"
+                onClick={() => void run("/sessions/" + id + "/verify/dataset", {}, true)}>Verify Dataset</Button>}
+              {status?.dataset && <Button onClick={() => navigate("/upload", { state: { datasetInfo: {
+                dataset_repo_id: status.dataset!.repo_id, num_episodes: status.dataset!.episodes,
+                single_task: status.settings.task, fps: status.settings.fps, source: "local",
+              } } })}>Review / Upload Dataset</Button>}
+            </div>
+          </section>
+          <section className={panel + " space-y-4"}>
+            <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">MuJoCo preview</h2><span className="text-xs text-muted-foreground">{preview?.ik_mode ?? "Waiting for tracking"}</span></div>
+            <div className="h-[320px] overflow-hidden rounded-lg bg-muted/40">
+              <UrdfViewer pinBundledModel robotModel="dual_scorpion" recordedFrame={{ joints: preview?.joints ?? {}, motor_positions: {} }} />
+            </div>
+            {preview?.error && <p className="text-sm text-amber-500">{preview.error}</p>}
+            {preview?.updated_at && (!isRunning || Date.now() / 1000 - preview.updated_at > 1.8) && <p className="text-sm text-muted-foreground">Preview paused or stale</p>}
+            {status?.settings.mode === "mujoco" && isRunning && <div className="grid grid-cols-2 gap-2">
+              {virtualTargets.map((value, index) => <label key={index} className="text-xs">
+                {index < 8 ? "Right" : "Left"} {index % 8 === 7 ? "gripper" : "joint " + (index % 8 + 1)} · {value}°
+                <input className="block w-full" aria-label={"Virtual joint " + (index + 1)} type="range"
+                  min={-90} max={90} step={1} value={value}
+                  onChange={e => setVirtualTarget(index, Number(e.target.value))} />
+              </label>)}
+            </div>}
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+              {Object.entries(preview?.images ?? {}).map(([name, data]) => <figure key={name}><img className="aspect-video w-full rounded-lg object-cover" src={"data:image/jpeg;base64," + data} alt={name + " camera"} /><figcaption className="text-xs text-muted-foreground">{name.replace(/_/g, " ")}</figcaption></figure>)}
+            </div>
+            <div className="grid gap-2 text-sm md:grid-cols-2">
+              {Object.entries(status?.device_status ?? {}).map(([name, data]) => <div className="rounded border p-2" key={name}>
+                <b>{name}</b> · {data.hz.toFixed(1)} Hz · age {data.age_s.toFixed(2)} s
+                {data.count != null && <div>Count {data.count} · physical {data.physical_deg?.toFixed(1)}° · CAD {data.joint_deg?.toFixed(1)}°</div>}
+                {data.gaps != null && <div>Frame gaps {data.gaps} · invalid {data.invalid} · epoch {data.epoch} · bones {data.bones?.join(", ")}</div>}
+                {data.read_duration_s != null && <div>Read latency {(data.read_duration_s * 1000).toFixed(1)} ms</div>}
+                {data.error && <div className="text-red-400">{data.error}</div>}
+              </div>)}
+              {Object.entries(preview?.tcp ?? {}).map(([side, detail]) => <div key={side}>{side} TCP · {(detail.position_error_m * 1000).toFixed(1)} mm · {detail.orientation_error_deg.toFixed(1)}°</div>)}
+              {preview?.contacts && <p className={preview.contacts.length ? "text-red-400" : ""}>Model contacts {preview.contacts.length}</p>}
+            </div>
+          </section>
+        </div>
+      </div>
+      <details className={panel + " space-y-3"}>
+        <summary className="cursor-pointer text-lg font-semibold">Table calibration</summary>
+        <p className="text-sm text-muted-foreground">Calibrate in the Mocopi app first. For pivot takes keep the same fixed finger corner on the table-edge mark and tilt slowly in several directions.</p>
+        <Button variant="outline" size="sm" disabled={busySetup || !cfg.reference_id} onClick={captureCalibrationTake}>Record calibration take</Button>
+        {status?.settings.raw_only && status.saved_episodes > 0 && <p className="text-sm">Raw folder · {status.episodes.find(row => row.status === "accepted")?.raw}</p>}
+        <div className={fields}>
+          <Field label="Calibration step"><select className={inputStyle} value={calibrationJob.command}
+            onChange={e => setCalibrationJob(old => ({ ...old, command: e.target.value }))}><option value="cad">CAD contact guide</option>
+            <option value="pivot">Fit and validate pivot takes</option><option value="calibrate">Build calibration from measured recipe</option>
+            <option value="rigidity">Independent rigidity validation</option></select></Field>
+          <Field label="Calibration side"><select className={inputStyle} value={calibrationJob.side}
+            onChange={e => setCalibrationJob(old => ({ ...old, side: e.target.value }))}><option value="left">Left</option><option value="right">Right</option></select></Field>
+          {calibrationFields.map(field => <Field key={field} label={field.replace(/_/g, " ")}><input className={inputStyle}
+            value={calibrationJob[field as keyof typeof calibrationJob]} onChange={e => setCalibrationJob(old => ({ ...old, [field]: e.target.value }))} /></Field>)}
+        </div>
+        <Button disabled={busy || (calibrationJob.command === "cad" && !calibrationJob.closed_cad_deg)} onClick={() => void run("/calibration-jobs", {
+          ...calibrationJob, closed_cad_deg: calibrationJob.closed_cad_deg ? Number(calibrationJob.closed_cad_deg) : null, calibration: cfg.calibration || null,
+        }, true)}>Run calibration step</Button>
+        {calibrationJob.command === "calibrate" && <TableCalibrationMeasurements
+          disabled={busy || !calibrationJob.fit || !calibrationJob.validation || !calibrationJob.closed_cad_deg}
+          error={setError} submit={measurements => void run("/calibration-jobs", { ...calibrationJob, measurements,
+            closed_cad_deg: Number(calibrationJob.closed_cad_deg) }, true)} />}
+        {job?.status === "completed" && calibrationJob.command === "cad" && <img className="max-w-3xl rounded" alt="CAD contact guide" src={baseUrl + root + "/jobs/" + jobId + "/files/cad/" + calibrationJob.side + "-contact.png"} />}
+      </details>
+      <section className={panel + " space-y-3"}>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Episode review</h2>
+          <input aria-label="Cube scene YAML" placeholder="Cube scene YAML" className={inputStyle} value={cubeScene} onChange={e => setCubeScene(e.target.value)} /></div>
+        {!isRunning && status?.settings.mode === "human-gripper" && <div className="flex flex-wrap gap-2">
+          <input aria-label="Rebuild dataset Repo ID" placeholder="New Repo ID" className={inputStyle}
+            value={rebuildRepo} onChange={e => setRebuildRepo(e.target.value)} />
+          <Button variant="outline" disabled={busy || !rebuildRepo || !selectedTakes.length}
+            onClick={() => void run("/sessions/" + id + "/rebuild/dataset", {
+              repo_id: rebuildRepo, attempts: selectedTakes, ik_mode: cfg.ik_mode,
+            }, true)}>Rebuild selected takes using {cfg.ik_mode}</Button>
+        </div>}
+        {status?.episodes.slice().reverse().map(row => <details className="rounded-lg border p-3" key={row.attempt}>
+          <summary className="cursor-pointer text-sm">Take {row.attempt + 1} · {row.status}{row.dataset_episode_index != null ? " · Dataset episode " + row.dataset_episode_index : ""}{row.reason ? " · " + row.reason : ""}</summary>
+          <div className="space-y-2 pt-2 text-sm">
+            <p>{status.settings.task} · {row.raw} · {row.frame_count ?? "—"} camera frames · {row.duration_s?.toFixed(2) ?? "—"} s</p>
+            <pre className="max-h-52 overflow-auto rounded bg-muted/50 p-2 text-xs">{JSON.stringify({ calibration: row.calibration_id, quality: row.quality, metrics: row.metrics }, null, 2)}</pre>
+            {!isRunning && status.settings.mode === "human-gripper" && ["accepted", "converted"].includes(row.status) &&
+              <label className="block"><input type="checkbox" checked={selectedTakes.includes(row.attempt)}
+                onChange={e => setSelectedTakes(old => e.target.checked ? [...old, row.attempt] : old.filter(item => item !== row.attempt))} />
+                {" "}Include in rebuilt Dataset</label>}
+            {!isRunning && row.status === "accepted" && !status.settings.raw_only &&
+              <Button size="sm" variant="outline" onClick={() => void run("/sessions/" + id + "/attempt/" + row.attempt + "/exclude", {})}>Exclude from conversion</Button>}
+            {row.dataset_episode_index != null && status.dataset && <Button size="sm" variant="outline"
+              onClick={() => reviewEpisode(status.dataset!.repo_id, row.dataset_episode_index!)}>View video and channels</Button>}
+            {row.plan && <div className="flex flex-wrap gap-2">{(["compare", "replay", "cube"] as const).map(command => <Button key={command}
+              size="sm" variant="outline" disabled={busy || (command === "cube" && !cubeScene)}
+              onClick={() => void run("/sessions/" + id + "/evaluation/run", { command, attempt: row.attempt, scene: cubeScene || null }, true)}>{command === "compare" ? "Compare IK" : command === "replay" ? "MuJoCo Replay" : "Evaluate Cube"}</Button>)}</div>}
+          </div>
+        </details>)}
+        {status?.dataset && episode && <EpisodeViewer key={episode.episode_index} simulationOnly
+          repoId={status.dataset.repo_id} detail={episode}
+          onNavigate={index => reviewEpisode(status.dataset!.repo_id, index)} />}
+        {job && <div className="rounded-lg border p-3 text-sm"><b>Job {job.status}</b>{job.error && <p role="alert">{job.error}</p>}
+          {Array.isArray((job.result as { files?: string[] } | undefined)?.files) &&
+            <ul className="flex gap-3 py-2">{(job.result as { files: string[] }).files.map(name =>
+              <li key={name}><a className="underline" href={baseUrl + root + "/jobs/" + jobId + "/files/" + name}>{name.split("/").pop()}</a></li>)}</ul>}
+          {job.result != null && <pre className="mt-2 max-h-64 overflow-auto text-xs">{JSON.stringify(job.result, null, 2)}</pre>}</div>}
+      </section>
+    </main>
+  );
+}

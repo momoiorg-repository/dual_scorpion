@@ -13,6 +13,11 @@ def parser():
     result = argparse.ArgumentParser(description="mocopi + head-camera demonstration datasets")
     result.add_argument("--config", default="config/mocopi/tracking.yaml")
     sub = result.add_subparsers(dest="command", required=True)
+    record = sub.add_parser("record", help="Record or resume a managed multi-episode session")
+    record.add_argument("--settings", required=True, help="RecordingSettings JSON")
+    record.add_argument("--session", required=True, help="Persistent raw recording directory")
+    record.add_argument("--output", required=True, help="Final LeRobot dataset directory")
+    record.add_argument("--export-only", action="store_true", help="Export accepted episodes without capture")
     capture = sub.add_parser(
         "capture", help="Record raw camera and mocopi streams; no IK or robot connection"
     )
@@ -435,7 +440,11 @@ def main():
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     try:
         config = load_config(args.config, camera=getattr(args, "camera", None))
-        if args.command.startswith("human-gripper-"):
+        if args.command == "record":
+            from .recording_cli import record
+
+            result = record(config, args)
+        elif args.command.startswith("human-gripper-"):
             from .gripper_cli import dispatch
 
             result = dispatch(args, config)

@@ -15,6 +15,8 @@ mocopi-dataset human-gripper-preflight \
   --rigidity-report "$RUN/rigidity.json" --output "$RUN/preflight.json"
 ```
 
+LeLab の複数エピソード Dataset では、レビューで選んだテイクの Plan を `--plan` に指定します。Plan のハッシュが一致する1エピソードを選び、その範囲の Action・State・時刻を照合します。
+
 校正が既定の場所にない場合は、両コマンドに同じ `--calibration-dir` を追加します。事前検証はシリアルポートを開かず、Dataset の全16値と plan の照合、実測限界、再生速度での上限、0.5°以下で補間したモデル接触を確認します。Cube 試行で `place_success` が失敗した場合は事前検証も失敗になります。片腕の実機送信には同じ plan の合格した Cube 試行が必要です。
 
 机上方式の With Camera 校正では `--rigidity-report` が必須です。同じ Calibration ID の実測レポートで、動作腕にそれぞれ2条件、各条件に独立した Base 接触点3点以上が必要です。`max_arm_acceleration_deg_s2` に現場で測った上限を入れます。事前検証は始終点の静止を含む指令加速度も評価します。`--speed-factor` を下げると速度はその倍率、加速度はその二乗になります。操作をゆっくり実行する場合も学習用 Dataset の画像・開閉・Pose の時刻は保持されます。従来の校正 JSON ではこの新規レポートを省略できます。
@@ -53,3 +55,7 @@ mocopi-dataset human-gripper-evaluate-trials \
 ```
 
 空のひな型は `unmeasured` を返します。率には試行数と成功数を併記します。
+
+## LeLab でのエピソード収録・評価
+
+[LeLab の Mocopi / HumanGripper / MuJoCo 収録](lelab_human_gripper_recording.md) に、校正結果の選択、基準点の記録、複数エピソード収録、Resume、変換、レビュー、IK 比較と仮想 Cube 評価の操作をまとめています。

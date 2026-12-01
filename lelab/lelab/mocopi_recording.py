@@ -1,0 +1,620 @@
+"""LeLab adapter for Telegrip's shared episode recorder."""
+
+import json
+import re
+import threading
+import uuid
+from contextlib import suppress
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from lerobot.utils.constants import HF_LEROBOT_HOME
+
+from .utils.devices import follower_lock
+
+router = APIRouter(prefix="/mocopi-recording")
+WORKSPACE = Path(__file__).resolve().parents[2]
+STATE_DIR = HF_LEROBOT_HOME / "mocopi-recordings"
+ACTIVE_PHASES = {
+    "preparing",
+    "countdown",
+    "recording",
+    "validating",
+    "saving",
+    "resetting",
+    "paused",
+    "converting",
+}
+_registry = {}
+_jobs = {}
+_lock = threading.RLock()
+source_factory = None  # Offline tests inject fake camera, Mocopi and encoder sources.
+
+
+class CameraSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device: str | int
+    width: int = Field(640, ge=16, le=4096, multiple_of=2)
+    height: int = Field(480, ge=16, le=2160, multiple_of=2)
+    fps: int = Field(30, ge=1, le=60)
+    fourcc: str = Field("MJPG", min_length=4, max_length=4)
+
+
+class GripperDevice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    port: str
+    motor_calibration: str
+    sensor_id: str
+    mount_id: str
+
+
+class StartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["mocopi", "human-gripper", "mujoco"]
+    repo_id: str
+    task: str
+    reference_id: str
+    num_episodes: int = Field(10, ge=1, le=1000)
+    episode_time_s: float = Field(30, ge=0.1, le=3600)
+    reset_time_s: float = Field(10, ge=0, le=600)
+    countdown_s: float = Field(3, ge=0, le=600)
+    reference_time_s: float = Field(40, ge=0, le=600)
+    fps: int = Field(30, ge=1, le=60)
+    calibration: str | None = None
+    side: Literal["left", "right"] | None = None
+    park: list[float] | None = None
+    obstacles: str | None = None
+    ik_mode: str = "collision-aware"
+    conversion: Literal["batch", "episode"] = "batch"
+    reference_points: list[dict] = Field(default_factory=list, max_length=30)
+    preview: bool = True
+    raw_only: bool = False
+    fake: bool = False
+    resume_dataset: bool = False
+    host: str = "0.0.0.0"
+    port: int = Field(12351, ge=1024, le=65535)
+    source_ip: str | None = None
+    tracking_mode: Literal["standard", "upper_body"] = "upper_body"
+    camera: CameraSettings
+    grippers: dict[Literal["left", "right"], GripperDevice] = Field(default_factory=dict)
+    wrist_cameras: dict[Literal["left", "right"], CameraSettings] = Field(default_factory=dict)
+
+
+class CalibrationJob(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command: Literal["cad", "pivot", "calibrate", "rigidity"]
+    side: Literal["left", "right"] = "left"
+    closed_cad_deg: float | None = None
+    fit: str | None = None
+    validation: str | None = None
+    recipe: str | None = None
+    measurements: dict | None = None
+    measurement: str | None = None
+    calibration: str | None = None
+    max_contact_mm: float = Field(5, gt=0, le=30)
+
+
+class EpisodeJob(BaseModel):
+    command: Literal["compare", "replay", "cube"]
+    attempt: int = Field(ge=0)
+    scene: str | None = None
+
+
+class RebuildRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repo_id: str
+    attempts: list[int] = Field(min_length=1, max_length=1000)
+    ik_mode: str
+
+
+def _api_error(exc):
+    return HTTPException(400, str(exc))
+
+
+def _config(overrides=None):
+    from telegrip.mocopi.config import load_config
+    from telegrip.mocopi.dataset.with_camera_cad import require_model
+
+    cfg = load_config(WORKSPACE / "config/mocopi/tracking.yaml")
+    if overrides:
+        cfg["mocopi"].update(overrides["mocopi"])
+        cfg["camera"].update(overrides["camera"])
+    cfg["recording_model_provenance"] = require_model(cfg)
+    return cfg
+
+
+def _path(value):
+    if not value:
+        raise ValueError("Select an existing file or directory")
+    path = (WORKSPACE / value).resolve()
+    if not any(path.is_relative_to(root.resolve()) for root in (WORKSPACE, HF_LEROBOT_HOME)):
+        raise ValueError("Choose a path within the workspace or LeRobot home")
+    if not path.exists():
+        raise ValueError(f"Path does not exist: {path.name}")
+    return str(path)
+
+
+def _device(value, kind):
+    if kind == "camera" and isinstance(value, int) and 0 <= value <= 64:
+        return value
+    path = Path(str(value)).resolve()
+    pattern = r"/dev/video\d+" if kind == "camera" else r"/dev/tty(?:ACM|USB)\d+"
+    if not re.fullmatch(pattern, str(path)) or not path.is_char_device():
+        raise ValueError(f"Select an available {kind} device")
+    return value  # Preserve stable by-id suffixes in recording settings.
+
+
+def _manager(id):
+    from telegrip.mocopi.dataset.recording import EpisodeRecorder, RecordingSettings
+
+    if not re.fullmatch(r"[a-f0-9]{32}", id):
+        raise HTTPException(404, "Unknown recording")
+    with _lock:
+        if id not in _registry:
+            root = STATE_DIR / id
+            if not (root / "recording.json").is_file():
+                raise HTTPException(404, "Unknown recording")
+            doc = json.loads((root / "recording.json").read_text())
+            _registry[id] = EpisodeRecorder(
+                _config(json.loads((root / "devices.json").read_text())),
+                RecordingSettings(**doc["settings"]),
+                root,
+                doc["dataset_root"],
+                source_factory=source_factory if doc["settings"].get("fake") else None,
+            )
+        return _registry[id]
+
+
+def active():
+    return any(item.worker and item.worker.is_alive() for item in tuple(_registry.values()))
+
+
+def _ensure_idle():
+    from . import record, replay, rollout, scorpion_mapping, teleoperate
+    from .calibrate import calibration_manager
+
+    if (
+        active()
+        or any(job["status"] == "running" for job in tuple(_jobs.values()))
+        or record.recording_active
+        or replay.replay_active
+        or scorpion_mapping.mapping_active
+        or rollout.inference_active
+        or teleoperate.teleoperation_busy()
+        or calibration_manager.get_status().calibration_active
+    ):
+        raise ValueError("Stop the current recording or device session first")
+
+
+@router.get("/serial-ports")
+def serial_ports():
+    from .utils.config import find_available_ports
+
+    stable = [str(path) for path in Path("/dev/serial/by-id").glob("*") if path.is_char_device()]
+    return {"ports": sorted(stable) + find_available_ports()}
+
+
+@router.get("/sessions")
+def sessions():
+    result = []
+    for path in sorted(STATE_DIR.glob("*/recording.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        row = json.loads(path.read_text())
+        result.append(
+            {
+                "id": path.parent.name,
+                "phase": row["phase"],
+                "settings": row["settings"],
+                "saved_episodes": sum(
+                    item["status"] in ("accepted", "converted") for item in row["episodes"]
+                ),
+            }
+        )
+    return result
+
+
+@router.get("/calibrations")
+def calibrations():
+
+    paths = [*(WORKSPACE / "outputs/mocopi").glob("*.json")]
+    paths.extend(STATE_DIR.glob("jobs/*/calibration.json"))
+    paths.extend((WORKSPACE / "outputs/mocopi").glob("**/calibration.json"))
+    cfg = _config()
+    result = []
+    for path in dict.fromkeys(paths):
+        try:
+            # Read cheaply before checking 70 MB of model hashes for a selected calibration.
+            doc = json.loads(path.read_text())
+            if doc.get("status") != "validated" or not doc.get("model_provenance"):
+                continue
+            if doc["model_provenance"] != cfg["recording_model_provenance"]:
+                continue
+            result.append(
+                {
+                    "path": str(path),
+                    "calibration_id": doc["calibration_id"],
+                    "world": doc["world"],
+                    "sides": list(doc["sides"]),
+                    "evidence": doc["evidence"],
+                }
+            )
+        except (OSError, ValueError, KeyError):
+            continue
+    return result
+
+
+@router.get("/calibration")
+def calibration(path: str):
+    from telegrip.mocopi.dataset.gripper_bundle import load_calibration
+
+    try:
+        doc = load_calibration(_path(path), _config())
+        if not doc.get("model_provenance"):
+            raise ValueError("Select a With Camera calibration")
+        return doc
+    except (ValueError, OSError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/start")
+def start(request: StartRequest):
+    from telegrip.mocopi.dataset.recording import EpisodeRecorder, RecordingSettings
+
+    if request.fake and request.mode == "human-gripper" and source_factory is None:
+        raise HTTPException(400, "HumanGripper Fake uses the offline test sources")
+    try:
+        with follower_lock, _lock:
+            _ensure_idle()
+            id = uuid.uuid4().hex
+            root = STATE_DIR / id
+            model = request.model_dump()
+            cam = model.pop("camera")
+            if request.mode == "mujoco":
+                model.update(reference_id="virtual", fake=False)
+            elif not request.fake:
+                cam["device"] = _device(cam["device"], "camera")
+            options = {
+                "mocopi": {key: model.pop(key) for key in ("host", "port", "source_ip", "tracking_mode")},
+                "camera": cam,
+            }
+            grippers, wrist_cameras = model.pop("grippers"), model.pop("wrist_cameras")
+            for values in grippers.values():
+                values["port"] = _device(values["port"], "serial")
+                values["motor_calibration"] = _path(values["motor_calibration"])
+            for values in wrist_cameras.values():
+                values["device"] = _device(values["device"], "camera")
+            root.mkdir(parents=True, exist_ok=False)
+            accessory_path = root / "devices-accessory.json"
+            if grippers or wrist_cameras:
+                accessory_path.write_text(json.dumps({"grippers": grippers, "wrist_cameras": wrist_cameras}))
+            if model["calibration"]:
+                model["calibration"] = _path(model["calibration"])
+            if model["obstacles"]:
+                model["obstacles"] = _path(model["obstacles"])
+            settings = RecordingSettings(
+                **model, accessories=str(accessory_path) if accessory_path.exists() else None
+            )
+            dataset_root = HF_LEROBOT_HOME / settings.repo_id
+            if not dataset_root.resolve().is_relative_to(HF_LEROBOT_HOME.resolve()):
+                raise ValueError("Dataset output escapes LeRobot home")
+            if dataset_root.exists() and not settings.resume_dataset and not settings.raw_only:
+                raise ValueError("Dataset already exists. Select Resume Dataset or another Repo ID.")
+            (root / "devices.json").write_text(json.dumps(options))
+            manager = EpisodeRecorder(
+                _config(options),
+                settings,
+                root,
+                dataset_root,
+                source_factory=source_factory if settings.fake else None,
+            )
+            _registry[id] = manager
+            manager.start()
+        return {"id": id, **manager.status()}
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/sessions/{id}/target/set")
+def simulation_target(id: str, joints: list[float]):
+    try:
+        _manager(id).simulation_target(joints)
+        return {"ok": True}
+    except ValueError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get("/sessions/{id}")
+def status(id: str):
+    try:
+        return {"id": id, **_manager(id).status()}
+    except (ValueError, OSError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/sessions/{id}/{action}")
+def control(
+    id: str, action: Literal["next", "rerecord", "pause", "resume", "stop", "mark", "restart", "export"]
+):
+    try:
+        item = _manager(id)
+        if action in ("restart", "export"):
+            with follower_lock, _lock:
+                _ensure_idle()
+                item.start(export_only=action == "export")
+        else:
+            item.control(action)
+        return {"id": id, **item.status()}
+    except (ValueError, OSError) as exc:
+        raise _api_error(exc) from exc
+
+
+def _job(callback):
+    id = uuid.uuid4().hex
+    root = STATE_DIR / "jobs" / id
+    root.mkdir(parents=True)
+    _jobs[id] = {"status": "running"}
+
+    def run():
+        try:
+            final = {"status": "completed", "result": callback(root)}
+        except Exception as exc:
+            final = {"status": "failed", "error": str(exc)}
+        try:
+            encoded = json.dumps(final, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            final = {"status": "failed", "error": f"Invalid job result: {exc}"}
+            encoded = json.dumps(final)
+        (root / "result.json").write_text(encoded)
+        _jobs[id] = final
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"id": id, "status": "running"}
+
+
+@router.get("/jobs/{id}")
+def job(id: str):
+    if not re.fullmatch(r"[a-f0-9]{32}", id):
+        raise HTTPException(404, "Unknown job")
+    path = STATE_DIR / "jobs" / id / "result.json"
+    result = _jobs.get(id)
+    if result is None and path.is_file():
+        result = json.loads(path.read_text())
+    if result is None:
+        raise HTTPException(404, "Unknown job")
+    return result
+
+
+@router.get("/jobs/{id}/files/{name:path}")
+def artifact(id: str, name: str):
+    if not re.fullmatch(r"[a-f0-9]{32}", id):
+        raise HTTPException(404, "Unknown job")
+    root = (STATE_DIR / "jobs" / id).resolve()
+    file = (root / name).resolve()
+    if (
+        not file.is_relative_to(root)
+        or file.suffix not in (".rrd", ".png", ".json", ".csv", ".svg")
+        or not file.is_file()
+    ):
+        raise HTTPException(404, "Unknown artifact")
+    return FileResponse(file)
+
+
+@router.post("/sessions/{id}/attempt/{attempt}/exclude")
+def exclude_attempt(id: str, attempt: int):
+    if attempt < 0:
+        raise HTTPException(400, "Attempt must be nonnegative")
+    item = _manager(id)
+    try:
+        item.exclude(attempt)
+    except ValueError as exc:
+        raise _api_error(exc) from exc
+    return {"id": id, **item.status()}
+
+
+@router.post("/sessions/{id}/rebuild/dataset")
+def rebuild_dataset(id: str, body: RebuildRequest):
+    from telegrip.mocopi.dataset import episode_batch, gripper_pipeline
+
+    manager = _manager(id)
+    if active() or not manager.calibration:
+        raise HTTPException(409, "Finish capture and select a HumanGripper recording")
+    if not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", body.repo_id
+    ) or body.ik_mode not in (*gripper_pipeline.IK_MODES, gripper_pipeline.COLLISION_IK):
+        raise HTTPException(400, "Enter a new namespace/dataset Repo ID and select a valid IK mode")
+    output = (HF_LEROBOT_HOME / body.repo_id).resolve()
+    if not output.is_relative_to(HF_LEROBOT_HOME.resolve()) or output.exists():
+        raise HTTPException(409, "Choose a new local Repo ID")
+    rows = {
+        item["attempt"]: item
+        for item in manager.status()["episodes"]
+        if item["status"] in ("converted", "accepted")
+    }
+    selected = sorted(set(body.attempts))
+    if any(attempt not in rows for attempt in selected):
+        raise HTTPException(400, "Select accepted or converted HumanGripper takes")
+
+    def run(root):
+        entries = []
+        for attempt in selected:
+            row = manager._make_plan(rows[attempt], mode=body.ik_mode, destination=root / f"take-{attempt}")
+            entries.append({**row, "calibration": manager.settings.calibration})
+        result = episode_batch.build(manager.config, entries, output, body.repo_id)
+        result.pop("indices", None)
+        return result
+
+    return _job(run)
+
+
+@router.post("/sessions/{id}/verify/dataset")
+def verify_recorded_dataset(id: str):
+    from telegrip.mocopi.dataset.verify import verify_dataset
+
+    item = _manager(id)
+    status = item.status()
+    if status["recording_active"] or not status["dataset"]:
+        raise HTTPException(409, "Wait for a finalized dataset")
+    return _job(lambda _: verify_dataset(item.dataset_root, config=item.config))
+
+
+def _write_table_recipe(root, body):
+    from telegrip.mocopi.dataset import gripper_bundle as bundle, table_calibration as table, table_wizard
+    from telegrip.mocopi.dataset.session import Session
+
+    data = body.measurements
+    pivot_fit, pivot_validation = _path(body.fit), _path(body.validation)
+    fit, validation = _path(data["pose_fit"]), _path(data["pose_validation"])
+    source = Session(pivot_fit)
+    registration, orientation = {}, {}
+    for label, raw in (("fit", fit), ("validation", validation)):
+        registration[label] = [
+            {"side": body.side, "session": raw, "timestamp_s": stamp, "robot_point_m": xyz}
+            for stamp, *xyz in data["position_" + label]
+        ]
+        orientation[label] = [
+            {"session": raw, "timestamp_s": float(stamp), "alignment_axes_along_table_xz": axes}
+            for stamp, *axes in data["orientation_" + label]
+        ]
+    recipe = {
+        "method": table.METHOD,
+        "world": bundle.world_context(source),
+        "evidence": source.meta["source"],
+        "max_contact_m": body.max_contact_mm / 1000,
+        "observation_session": fit,
+        "table_marks_base_m": data["table_marks_base_m"],
+        "registration": registration,
+        "sides": {
+            body.side: {
+                "sensor_id": data["sensor_id"],
+                "mount_id": data["mount_id"],
+                "physical_contact_evidence": data["physical_contact_evidence"],
+                "pivot_fit": pivot_fit,
+                "pivot_validation": pivot_validation,
+                "orientation": orientation,
+                "gripper": table_wizard.angle_recipe(
+                    data["gripper_fit"],
+                    data["gripper_validation"],
+                    _path(data["motor_calibration"]),
+                    data["gripper_basis"],
+                    data["gripper_limits"],
+                    data["gripper_max_deg"],
+                ),
+                "support": "edge",
+                "robot_closed_cad_deg": body.closed_cad_deg,
+                "human_closed_count": data["human_closed_count"],
+            }
+        },
+    }
+    if body.closed_cad_deg is None or any(
+        not isinstance(data[key], str) or not data[key].strip()
+        for key in ("sensor_id", "mount_id", "physical_contact_evidence")
+    ):
+        raise ValueError("Enter the closed CAD angle, sensor and mount IDs, and observed contact evidence")
+    path = root / "table-recipe.json"
+    bundle.write_new_json(path, recipe)
+    return path
+
+
+@router.post("/calibration-jobs")
+def calibration_job(body: CalibrationJob):
+    if active():
+        raise HTTPException(409, "Finish the recording before running calibration")
+    from telegrip.mocopi.dataset import gripper_bundle as bundle, gripper_quality, table_wizard
+
+    def run(root):
+        cfg = _config()
+        if body.command == "cad":
+            if body.closed_cad_deg is None:
+                raise ValueError("Enter the measured closed CAD angle")
+            return table_wizard.cad_guide(
+                cfg, root / "cad", side=body.side, closed=body.closed_cad_deg, support="edge"
+            )
+        if body.command == "pivot":
+            return table_wizard.pivot_preview(
+                cfg,
+                _path(body.fit),
+                _path(body.validation),
+                body.side,
+                body.max_contact_mm / 1000,
+                output=root / "pivot",
+            )
+        if body.command == "calibrate":
+            return bundle.build_calibration(
+                cfg,
+                _write_table_recipe(root, body) if body.measurements is not None else _path(body.recipe),
+                root / "calibration.json",
+                report_dir=root / "diagnostics",
+            )
+        calibration = bundle.load_calibration(_path(body.calibration), cfg)
+        return gripper_quality.rigid_check(cfg, calibration, _path(body.measurement))
+
+    return _job(run)
+
+
+@router.post("/sessions/{id}/evaluation/run")
+def evaluate(id: str, body: EpisodeJob):
+    if active():
+        raise HTTPException(409, "Pause evaluation until capture ends")
+    from telegrip.mocopi.dataset import cube_trial, gripper_pipeline
+
+    manager = _manager(id)
+    rows = manager.status()["episodes"]
+    if body.attempt >= len(rows):
+        raise HTTPException(404, "Unknown attempt")
+    row = rows[body.attempt]
+    if manager.settings.mode != "human-gripper" or not row.get("plan"):
+        raise HTTPException(409, "This attempt has no finalized IK plan")
+
+    def run(root):
+        if body.command == "compare":
+            destination = root / "comparison"
+            result = manager._make_plan(row, compare=True, destination=destination)
+            _save_ik_plot(result["metrics"], destination, manager.settings.side)
+            return {**result, "files": [f"comparison/summary.{ext}" for ext in ("csv", "json", "png", "svg")]}
+        plan = gripper_pipeline.load_plan(row["plan"], manager.config)
+        if body.command == "replay":
+            return gripper_pipeline.replay(manager.config, plan)
+        return cube_trial.simulate(manager.config, plan, _path(body.scene), root / "cube")
+
+    return _job(run)
+
+
+def _save_ik_plot(results, directory, selected_side):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    modes = list(results)
+    figure = Figure(figsize=(10, 7), layout="constrained")
+    FigureCanvasAgg(figure)
+    plots = figure.subplots(2, 2).ravel()
+    sides = (selected_side,) if selected_side else ("left", "right")
+    for ax, label, key, scale in (
+        (plots[0], "TCP position RMSE (mm)", "position_error_m", 1000),
+        (plots[1], "TCP orientation RMSE (deg)", "orientation_error_deg", 1),
+    ):
+        for side in sides:
+            values = [results[mode]["arms"][side].get(key) or {} for mode in modes]
+            ax.plot(
+                modes, [record.get("rmse", float("nan")) * scale for record in values], marker="o", label=side
+            )
+        ax.set_title(label)
+        ax.legend()
+    plots[2].bar(modes, [results[key]["collision_rate"] * 100 for key in modes])
+    plots[2].set_title("Model contact frames (%)")
+    plots[3].bar(modes, [results[key]["ik_time_ms"]["p95"] for key in modes])
+    plots[3].set_title("IK latency P95 (ms)")
+    for axis in plots:
+        axis.tick_params(axis="x", labelrotation=28)
+    for extension in ("png", "svg"):
+        figure.savefig(directory / f"summary.{extension}")
+
+
+def stop_all():
+    for item in tuple(_registry.values()):
+        if item.worker and item.worker.is_alive():
+            with suppress(ValueError):
+                item.control("stop")
+            item.worker.join(timeout=3)

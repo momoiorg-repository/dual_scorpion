@@ -31,16 +31,29 @@ def dataset_trajectory(dataset_root, plan):
 
     root = Path(dataset_root)
     path = root / "meta/human_gripper_dataset.json"
-    meta = json.loads(path.read_text())
+    manifest = json.loads(path.read_text())
+    signature = bundle.signature(plan)
+    candidates = manifest.get("episodes")
+    if candidates is not None:
+        matches = [item for item in candidates if item.get("full_plan_sha256") == signature]
+        if len(matches) != 1:
+            raise ValueError("Select the saved Plan for exactly one Dataset episode")
+        meta = matches[0]
+        episode_index = meta.get("episode_index")
+        if type(episode_index) is not int or episode_index < 0:
+            raise ValueError("Dataset Plan has an invalid episode index")
+    else:
+        meta, episode_index = manifest, 0
     if (
         meta.get("schema") != pipeline.DATASET_SCHEMA
-        or meta.get("full_plan_sha256") != bundle.signature(plan)
+        or meta.get("full_plan_sha256") != signature
         or meta.get("calibration_id") != plan["calibration_id"]
         or meta.get("robot") != plan["robot"]
+        or meta.get("model_provenance") != plan.get("model_provenance")
         or meta.get("capture_source") != plan.get("evidence")
     ):
         raise ValueError("Dataset provenance differs from the reviewed trajectory")
-    dataset = LeRobotDataset(meta["repo_id"], root=root, video_backend="pyav")
+    dataset = LeRobotDataset(manifest["repo_id"], root=root, video_backend="pyav")
     expected = np.asarray(
         [
             np.concatenate([frame["arms"][side]["joint_deg"] for side in pipeline.ROBOT_ORDER])
@@ -53,14 +66,16 @@ def dataset_trajectory(dataset_root, plan):
         if tuple(feature["shape"]) != (16,) or feature["names"] != pipeline.JOINTS:
             raise ValueError("Expected the 16 named CAD-degree channels")
     records = dataset.hf_dataset
-    actions = np.asarray(records["action"], dtype=np.float32)
-    states = np.asarray(records["observation.state"], dtype=np.float32)
-    timestamp = np.asarray(records["timestamp"], dtype=float)
     episode = np.asarray(records["episode_index"])
+    if candidates is None and np.any(episode != 0):
+        raise ValueError("Non-indexed HumanGripper metadata requires a single episode")
+    selection = episode == episode_index
+    actions = np.asarray(records["action"], dtype=np.float32)[selection]
+    states = np.asarray(records["observation.state"], dtype=np.float32)[selection]
+    timestamp = np.asarray(records["timestamp"], dtype=float)[selection]
     times = np.arange(len(expected), dtype=float) / plan["fps"]
     if (
         dataset.fps != plan["fps"]
-        or not np.array_equal(episode, np.zeros(len(times) - 1, dtype=episode.dtype))
         or timestamp.shape != times[:-1].shape
         or not np.allclose(timestamp, times[:-1], atol=2e-5, rtol=0)
         or not np.array_equal(actions, expected[1:])
@@ -77,6 +92,7 @@ def dataset_trajectory(dataset_root, plan):
             "metadata_sha256": bundle.digest(path),
             "joint_trajectory_sha256": bundle.signature(trajectory.tolist()),
             "rows": len(actions),
+            **({"episode_index": episode_index} if candidates is not None else {}),
             "first_action_time_s": float(times[1]),
             "last_action_time_s": float(times[-1]),
         },

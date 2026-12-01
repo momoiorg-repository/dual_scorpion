@@ -87,19 +87,21 @@ interface UrdfViewerElement extends HTMLElement {
 
 interface Props {
   robotModel?: RobotModel;
+  pinBundledModel?: boolean;
   recordedFrame?: { joints: Record<string, number>; motor_positions: Record<string, number> };
   visualMapping?: ScorpionVisualMapping;
 }
 
-const UrdfViewer: React.FC<Props> = ({ robotModel = "so101", recordedFrame, visualMapping }) => {
+const UrdfViewer: React.FC<Props> = ({ robotModel = "so101", recordedFrame, visualMapping, pinBundledModel = false }) => {
   const { baseUrl, fetchWithHeaders } = useApi();
   const scorpion = robotModel === "dual_scorpion";
   const containerRef = useRef<HTMLDivElement>(null);
   const [highlightedJoint, setHighlightedJoint] = useState<string | null>(null);
   const [showJointHud, setShowJointHud] = useState(false);
   const [loadedRobotMapping, setLoadedRobotMapping] = useState<ScorpionVisualMapping | null>(null);
-  const { registerUrdfProcessor, alternativeUrdfModels, isDefaultModel } =
+  const { registerUrdfProcessor, alternativeUrdfModels, isDefaultModel: selectedDefaultModel } =
     useUrdf();
+  const isDefaultModel = pinBundledModel || selectedDefaultModel;
 
   const cleanupAnimationRef = useRef<(() => void) | null>(null);
   const viewerRef = useRef<URDFViewerElement | null>(null);

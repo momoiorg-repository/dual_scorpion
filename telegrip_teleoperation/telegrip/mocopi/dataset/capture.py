@@ -165,6 +165,9 @@ def capture_session(
     trim_end_s=0.0,
     manual_stop=None,
     accessories=None,
+    accessory_sources=None,
+    keep_devices=False,
+    on_started=None,
 ):
     """Write one immutable raw session. Each stream keeps its acquisition times.
 
@@ -182,6 +185,7 @@ def capture_session(
         raise ValueError("reference_id must not be empty")
     if accessories is not None and (fake or reference_id is None):
         raise ValueError("Live gripper capture needs an explicit reference ID and real sources")
+    has_accessories = accessories is not None or bool(accessory_sources)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     (output / "images").mkdir()
@@ -321,11 +325,7 @@ def capture_session(
                                     "mocopi frame sequence reset; start a new recording and reference"
                                 )
                             epoch = getattr(sample, "stream_epoch", None)
-                            if (
-                                accessories is not None
-                                and previous_epoch is not None
-                                and epoch != previous_epoch
-                            ):
+                            if has_accessories and previous_epoch is not None and epoch != previous_epoch:
                                 raise ValueError("Mocopi skeleton changed during calibrated capture")
                             bones = {
                                 str(k): validate_pose(v).tolist() for k, v in sample.bones.items() if k <= 18
@@ -376,7 +376,7 @@ def capture_session(
 
         worker = threading.Thread(target=receive, name="mocopi-capture", daemon=True)
         worker.start()
-        if not fake:
+        if not fake and not keep_devices:
             print("mocopiのSENDを一度停止→再開してください。受信後に撮影を開始します。", flush=True)
         deadline = time.monotonic() + 15
         while (
@@ -394,10 +394,12 @@ def capture_session(
         metadata["camera"]["frame_id_source"] = (
             "bridge_sequence" if hasattr(camera, "last_frame_id") else "recorder_sequence"
         )
-        if accessories is not None:
+        if has_accessories:
             from .gripper_capture import AccessoryRecorder
 
-            accessory_recorder = AccessoryRecorder(accessories, output, origin, stop, errors)
+            accessory_recorder = AccessoryRecorder(
+                accessories, output, origin, stop, errors, borrowed=accessory_sources
+            )
             metadata["accessories"] = accessory_recorder.start()
             metadata["gripper_recorded"] = True
         print(
@@ -411,8 +413,12 @@ def capture_session(
         usable_end_s = recording_start_s + duration - trim_end_s
         metadata["recording_start_s"] = recording_start_s
         metadata["usable_end_s"] = usable_end_s
+        if on_started is not None:
+            on_started(origin, start)
         previous_camera = -np.inf
-        writer_context = ThreadPoolExecutor(max_workers=1) if accessories is not None else nullcontext()
+        writer_context = (
+            ThreadPoolExecutor(max_workers=1) if has_accessories or keep_devices else nullcontext()
+        )
         with (output / "camera.jsonl").open("w", encoding="utf-8") as file, writer_context as writer:
             pending = deque()
 
@@ -427,7 +433,7 @@ def capture_session(
             if writer:
                 metadata["camera"]["writer"] = "bounded_background_fifo"
             manual_deadline = None
-            with QuitKeyWatcher(manual_stop):
+            with nullcontext() if keep_devices else QuitKeyWatcher(manual_stop):
                 while True:
                     now = time.monotonic()
                     if stop.is_set():
@@ -514,11 +520,12 @@ def capture_session(
             metadata["mocopi_waiting_for_skdf_packets"] = int(
                 getattr(receiver, "waiting_for_skdf_packets", 0)
             )
-            receiver.close()
+            if not keep_devices:
+                receiver.close()
         if slam_receiver:
             metadata["slam_bad_packets"] = int(getattr(slam_receiver, "invalid", 0))
             slam_receiver.close()
-        if camera:
+        if camera and not keep_devices:
             camera.close()
         metadata.update(counts)
         save_metadata()

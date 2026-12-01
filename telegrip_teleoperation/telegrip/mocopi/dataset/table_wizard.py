@@ -89,14 +89,25 @@ def _angles():
     fit = _rows("角度フィット", 2, 2, pair)
     validation = _rows("角度独立検証", 2, 2, pair)
     motor = Path(_ask("既存 HumanGripper モーター校正 JSON のパス > ")).expanduser()
+    return angle_recipe(
+        fit,
+        validation,
+        motor,
+        _ask("物理角・CAD対応値の測定根拠 > "),
+        _numbers("実測した安全な Robot CAD角の下限 上限 [deg] > ", 2),
+        _numbers("事前に定めた開閉角の独立誤差上限 [deg] > ", 1),
+    )
+
+
+def angle_recipe(fit, validation, motor, basis, limits, maximum_error):
     return {
         "human_calibration_sha256": bundle.digest(motor),
-        "measurement_basis": _ask("物理角・CAD対応値の測定根拠 > "),
+        "measurement_basis": basis,
         "human_count_to_angle_deg": [record[:2] for record in sorted(fit)],
         "angle_to_robot_joint_deg": [[record[1], record[2]] for record in sorted(fit, key=lambda r: r[1])],
-        "safe_robot_joint_deg": _numbers("実測した安全な Robot CAD角の下限 上限 [deg] > ", 2),
+        "safe_robot_joint_deg": limits,
         "validation": validation,
-        "validation_max_deg": _numbers("事前に定めた開閉角の独立誤差上限 [deg] > ", 1),
+        "validation_max_deg": maximum_error,
     }
 
 

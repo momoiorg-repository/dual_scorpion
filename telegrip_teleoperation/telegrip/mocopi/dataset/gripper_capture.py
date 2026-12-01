@@ -53,14 +53,23 @@ class GripperEncoder:
 
 
 class AccessoryRecorder:
-    def __init__(self, path, output, origin, stop, errors):
-        self.path, self.output = Path(path).resolve(), output
+    def __init__(self, path, output, origin, stop, errors, *, borrowed=None):
+        self.path, self.output = Path(path).resolve() if path else None, output
+        self.borrowed = borrowed
         self.origin, self.stop, self.errors = origin, stop, errors
         self.threads = []
         self.sources = []
         self.streams = {}
 
     def start(self):
+        if self.borrowed is not None:
+            for name, (source, period, metadata) in self.borrowed.items():
+                directory = None
+                if name.startswith("wrist_"):
+                    directory = self.output / name
+                    directory.mkdir()
+                self._start_stream(name, source, period, dict(metadata), directory=directory)
+            return self.streams
         settings = yaml.safe_load(self.path.read_text())
         grippers = settings["grippers"]
         if not grippers or not set(grippers) <= set(SIDES):
@@ -144,7 +153,7 @@ class AccessoryRecorder:
     def close(self):
         for worker in self.threads:
             worker.join(timeout=3)
-        for source in self.sources:
+        for source in self.sources if self.borrowed is None else ():
             try:
                 source.close()
             except Exception as exc:

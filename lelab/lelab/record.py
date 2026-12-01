@@ -245,8 +245,11 @@ def handle_start_recording(request: RecordingRequest) -> dict[str, Any]:
     # Claim the active flag under the lock so two concurrent starts can't both
     # pass the precondition check.
     from .calibrate import calibration_manager
+    from .mocopi_recording import active as mocopi_recording_active
 
     with follower_lock:
+        if mocopi_recording_active():
+            return {"success": False, "message": "A Mocopi recording is currently active."}
         if calibration_manager.get_status().calibration_active:
             return {"success": False, "message": "Calibration is currently active."}
         if recording_active:
@@ -258,6 +261,7 @@ def handle_start_recording(request: RecordingRequest) -> dict[str, Any]:
         if _replay.replay_active:
             return {"success": False, "message": "Replay is currently active. Stop it first."}
         from . import scorpion_mapping as _mapping
+
         if _mapping.mapping_active:
             return {"success": False, "message": "Mapping session is currently active. Stop it first."}
         recording_active = True
@@ -740,7 +744,43 @@ def handle_upload_dataset(request: UploadRequest) -> dict[str, Any]:
         logger.info(f"Uploading to HuggingFace Hub with tags: {tags}, private: {request.private}")
 
         # Upload dataset to HuggingFace Hub
-        dataset.push_to_hub(tags=tags, private=request.private)
+        card = {}
+        provenance = dataset.root / "meta/human_gripper_dataset.json"
+        virtual = dataset.root / "meta/scorpion_simulation.json"
+        mocopi = dataset.root / "meta/mocopi_dataset.json"
+        if provenance.is_file() or virtual.is_file() or mocopi.is_file():
+            import json
+
+            from lerobot import __version__ as lerobot_version
+
+            if provenance.is_file():
+                manifest = json.loads(provenance.read_text())
+                episodes = manifest.get("episodes", [manifest])
+                mode = "Mocopi + HumanGripper"
+                methods = ", ".join(sorted({r.get("calibration_method") or "unspecified" for r in episodes}))
+                solvers = ", ".join(sorted({r.get("ik_mode", "unspecified") for r in episodes}))
+                dates = sorted({r["captured_at_utc"] for r in episodes if r.get("captured_at_utc")})
+                semantics = (
+                    f"Action: {manifest['action_semantics']}.\n\nObservation: {manifest['state_semantics']}.\n\n"
+                    f"Calibration: {methods}. IK: {solvers}. Collection UTC: {', '.join(dates[:1] + dates[-1:]) if dates else 'see capture records'}.\n\n"
+                    "Per-episode calibration, model identity and quality are in `meta/human_gripper_dataset.json`."
+                )
+            elif virtual.is_file():
+                manifest = json.loads(virtual.read_text())
+                mode = "MuJoCo Simulation"
+                semantics = (
+                    f"Action: {manifest['action_semantics']}.\n\nObservation: {manifest['state_semantics']}.\n\n"
+                    "Cameras are rendered by MuJoCo. Model identity is in `meta/scorpion_simulation.json`."
+                )
+            else:
+                mode = "Mocopi Human Pose"
+                semantics = "Actions and states are derived from the captured Mocopi skeleton. Camera images are recorded. Source metadata is in `meta/mocopi_dataset.json`."
+            card["dataset_description"] = (
+                f"Dual Scorpion With Camera · {mode} · {dataset.num_episodes} episodes at {dataset.fps} Hz. "
+                f"LeRobot {lerobot_version}.\n\n"
+                f"Camera features: {', '.join(dataset.meta.camera_keys)}.\n\n{semantics}"
+            )
+        dataset.push_to_hub(tags=tags, private=request.private, **card)
 
         logger.info(f"Dataset {request.dataset_repo_id} uploaded successfully to HuggingFace Hub")
 

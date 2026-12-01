@@ -233,6 +233,8 @@ def interval(stamps, when, gap):
     i = int(np.searchsorted(stamps, when))
     if i < len(stamps) and np.isclose(stamps[i], when, rtol=0, atol=1e-9):
         return i, i, 0.0
+    if i > 0 and np.isclose(stamps[i - 1], when, rtol=0, atol=1e-9):
+        return i - 1, i - 1, 0.0
     if i == 0 or i == len(stamps) or max(when - stamps[i - 1], stamps[i] - when) > gap:
         raise ValueError("No synchronized neighboring samples")
     return i - 1, i, (when - stamps[i - 1]) / (stamps[i] - stamps[i - 1])

@@ -451,12 +451,7 @@ def write_dataset(session, plan, root, repo_id, calibration):
     return manifest
 
 
-def _write_staged_dataset(session, plan, root, repo_id, calibration):
-    import cv2
-
-    from lerobot.configs.video import RGBEncoderConfig
-    from lerobot.datasets.lerobot_dataset import LeRobotDataset
-
+def dataset_features(session, plan):
     cameras = {
         "head": session.meta["camera"],
         **{key: session.meta["accessories"][key] for key in plan["frames"][0]["images"] if key != "head"},
@@ -481,59 +476,55 @@ def _write_staged_dataset(session, plan, root, repo_id, calibration):
     ):
         features[key] = {"dtype": "float32", "shape": (len(names),), "names": names}
     features["observation.capture.time_s"] = {"dtype": "float64", "shape": (1,), "names": None}
-    dataset = LeRobotDataset.create(
-        repo_id=repo_id,
-        fps=plan["fps"],
-        root=root,
-        features=features,
-        robot_type="dual_scorpion_kinematic",
-        use_videos=True,
-        rgb_encoder=RGBEncoderConfig(vcodec="h264"),
-        image_writer_threads=2,
-    )
+    return features, cameras, recorded_sides
+
+
+def append_episode(dataset, session, plan):
+    import cv2
+
+    _, cameras, recorded_sides = dataset_features(session, plan)
     frames = plan["frames"]
     previous = {}
-    try:
-        for current, following in zip(frames, frames[1:], strict=False):
-            frame = {"task": session.meta["task"]}
-            for name, image_meta in current["images"].items():
-                image = cv2.imread(str(session.root / image_meta["file"]))
-                if image is None or image.shape[:2] != (cameras[name]["height"], cameras[name]["width"]):
-                    raise ValueError(f"Unreadable or incompatible recorded {name} image")
-                frame[f"observation.images.{name}"] = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    for current, following in zip(frames, frames[1:], strict=False):
+        frame = {"task": session.meta["task"]}
+        for name, image_meta in current["images"].items():
+            image = cv2.imread(str(session.root / image_meta["file"]))
+            if image is None or image.shape[:2] != (cameras[name]["height"], cameras[name]["width"]):
+                raise ValueError(f"Unreadable or incompatible recorded {name} image")
+            frame[f"observation.images.{name}"] = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
-            def joint_vector(row):
-                return np.concatenate([row["arms"][side]["joint_deg"] for side in ROBOT_ORDER]).astype(
-                    np.float32
-                )
+        def joint_vector(row):
+            return np.concatenate([row["arms"][side]["joint_deg"] for side in ROBOT_ORDER]).astype(np.float32)
 
-            a, b, alpha = current["motion"]
-            raw = pose_vectors(session.motion[a if alpha <= 0.5 else b], previous)
-            frame.update(
-                {
-                    "observation.state": joint_vector(current),
-                    "action": joint_vector(following),
-                    "observation.mocopi.raw_state": np.concatenate(list(raw.values())),
-                    "observation.robot.target_pose": np.concatenate(
-                        [current["arms"][s]["target_pose"] for s in ROBOT_ORDER]
-                    ).astype(np.float32),
-                    "observation.robot.tcp_pose": np.concatenate(
-                        [current["arms"][s]["fk_pose"] for s in ROBOT_ORDER]
-                    ).astype(np.float32),
-                    "observation.gripper.angle_deg": np.asarray(
-                        [current["grippers"][s]["physical_deg"] for s in recorded_sides], dtype=np.float32
-                    ),
-                    "observation.gripper.count": np.asarray(
-                        [current["grippers"][s]["count"] for s in recorded_sides], dtype=np.float32
-                    ),
-                    "observation.capture.time_s": np.asarray([current["source_time_s"]], dtype=np.float64),
-                }
-            )
-            dataset.add_frame(frame)
-        dataset.save_episode()
-    finally:
-        dataset.finalize()
-    manifest = {
+        a, b, alpha = current["motion"]
+        raw = pose_vectors(session.motion[a if alpha <= 0.5 else b], previous)
+        frame.update(
+            {
+                "observation.state": joint_vector(current),
+                "action": joint_vector(following),
+                "observation.mocopi.raw_state": np.concatenate(list(raw.values())),
+                "observation.robot.target_pose": np.concatenate(
+                    [current["arms"][s]["target_pose"] for s in ROBOT_ORDER]
+                ).astype(np.float32),
+                "observation.robot.tcp_pose": np.concatenate(
+                    [current["arms"][s]["fk_pose"] for s in ROBOT_ORDER]
+                ).astype(np.float32),
+                "observation.gripper.angle_deg": np.asarray(
+                    [current["grippers"][s]["physical_deg"] for s in recorded_sides], dtype=np.float32
+                ),
+                "observation.gripper.count": np.asarray(
+                    [current["grippers"][s]["count"] for s in recorded_sides], dtype=np.float32
+                ),
+                "observation.capture.time_s": np.asarray([current["source_time_s"]], dtype=np.float64),
+            }
+        )
+        dataset.add_frame(frame)
+    dataset.save_episode()
+
+
+def episode_manifest(session, plan, repo_id, calibration):
+    _, _, recorded_sides = dataset_features(session, plan)
+    return {
         "schema": DATASET_SCHEMA,
         "repo_id": repo_id,
         "calibration_id": calibration["calibration_id"],
@@ -550,6 +541,28 @@ def _write_staged_dataset(session, plan, root, repo_id, calibration):
         "world": calibration["world"],
         "contact_dynamics_verified": False,
     }
+
+
+def _write_staged_dataset(session, plan, root, repo_id, calibration):
+    from lerobot.configs.video import RGBEncoderConfig
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    features, _, _ = dataset_features(session, plan)
+    dataset = LeRobotDataset.create(
+        repo_id=repo_id,
+        fps=plan["fps"],
+        root=root,
+        features=features,
+        robot_type="dual_scorpion_kinematic",
+        use_videos=True,
+        rgb_encoder=RGBEncoderConfig(vcodec="h264"),
+        image_writer_threads=2,
+    )
+    try:
+        append_episode(dataset, session, plan)
+    finally:
+        dataset.finalize()
+    manifest = episode_manifest(session, plan, repo_id, calibration)
     bundle.write_new_json(root / "meta/human_gripper_dataset.json", manifest)
     return manifest
 
@@ -782,10 +795,16 @@ def verify_dataset(root, *, config=None):
     states = np.asarray(dataset.hf_dataset["observation.state"])
     if actions.shape != states.shape or not len(actions) or actions.shape[1] != 16:
         raise ValueError("Invalid state/action dimensions")
+    indices = np.asarray(dataset.hf_dataset["episode_index"])
+    same_episode = indices[:-1] == indices[1:]
+    if not np.array_equal(np.unique(indices), np.arange(dataset.num_episodes)):
+        raise ValueError("Invalid episode indices")
+    if "episodes" in manifest and len(manifest["episodes"]) != dataset.num_episodes:
+        raise ValueError("HumanGripper episode provenance count differs from the dataset")
     if (
         not np.isfinite(actions).all()
         or not np.isfinite(states).all()
-        or not np.array_equal(actions[:-1], states[1:])
+        or not np.array_equal(actions[:-1][same_episode], states[1:][same_episode])
     ):
         raise ValueError("Invalid HumanGripper action/state alignment")
     camera_keys = [key for key in dataset.features if key.startswith("observation.images.")]
@@ -798,6 +817,7 @@ def verify_dataset(root, *, config=None):
         "status": "verified",
         "checks": ["16 named channels", "action alignment", "video decoding"],
         "frames": len(actions),
+        "episodes": dataset.num_episodes,
         "joint_unit": "degree",
         "state_semantics": manifest["state_semantics"],
         "calibration_id": manifest["calibration_id"],

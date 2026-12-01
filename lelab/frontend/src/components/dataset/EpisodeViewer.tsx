@@ -31,9 +31,10 @@ interface EpisodeViewerProps {
   repoId: string;
   detail: EpisodeDetail;
   onNavigate: (episodeIndex: number) => void;
+  simulationOnly?: boolean;
 }
 
-const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigate }) => {
+const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigate, simulationOnly = false }) => {
   const { baseUrl } = useApi();
   const cams = detail.cameras;
   const hasScorpionState = ["dual_scorpion_follower", "so101_dual_follower", "dual_scorpion_kinematic"]
@@ -215,7 +216,7 @@ const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigat
           <>
             <input type="range" min={0} max={Math.max(detail.length - 1, 0)} value={currentFrame}
               onChange={(event) => setCurrentFrame(Number(event.target.value))} aria-label="Scrub episode" />
-            <ScorpionEpisodeViewer repoId={repoId} episode={detail.episode_index} frameIndex={currentFrame} />
+            <ScorpionEpisodeViewer repoId={repoId} episode={detail.episode_index} frameIndex={currentFrame} simulationOnly={simulationOnly} />
           </>
         )}
       </div>
@@ -260,12 +261,12 @@ const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigat
         )}
 
         <div className="ml-auto flex items-center gap-2">
-          <ReplayButton
+          {!simulationOnly && <ReplayButton
             repoId={repoId}
             episodeIndex={detail.episode_index}
             onStart={playFromStart}
             onEnd={pauseFootage}
-          />
+          />}
           <div className="flex rounded-md border border-gray-800 bg-gray-950 p-0.5">
             {RATES.map((r) => (
               <button
@@ -400,7 +401,7 @@ const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigat
       </div>
 
       {hasScorpionState && (
-        <ScorpionEpisodeViewer repoId={repoId} episode={detail.episode_index} frameIndex={currentFrame} />
+        <ScorpionEpisodeViewer repoId={repoId} episode={detail.episode_index} frameIndex={currentFrame} simulationOnly={simulationOnly} />
       )}
 
       <MotionTrace

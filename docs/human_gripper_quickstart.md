@@ -73,3 +73,7 @@
 19. **成功率を記録する。** 実機の把持・持ち上げ・配置ごとに [試行 CSV](real_robot_trials.csv) に記録します。`mocopi-dataset human-gripper-evaluate-trials --trials "$TRIALS" --output "$RUN/trials-summary.json"` で成功数と試行数を集計します。
 
 机上方式で固定角を保てず、別テイクが合格しない場合は、この方法では校正不能または精度不足です。過去の治具レシピを使う場合は [従来の校正手順](human_gripper_calibration.md#従来の専用治具を使う任意手順) を参照してください。
+
+## LeLab でのエピソード収録・評価
+
+[LeLab の Mocopi / HumanGripper / MuJoCo 収録](lelab_human_gripper_recording.md) に、校正結果の選択、基準点の記録、複数エピソード収録、Resume、変換、レビュー、IK 比較と仮想 Cube 評価の操作をまとめています。

@@ -36,3 +36,7 @@ mocopi-dataset human-gripper-audit-contacts \
 机上方式の校正から `human-gripper-compare-ik` を実行すると、5方式が同じ With Camera・固定 TCP・Raw タイムスタンプを使用します。`--phases "$PHASES"` には `pre_grasp`、`grasp`、`lift`、`place` をキーとし、それぞれ値を Raw の `[開始 timestamp_s, 終了 timestamp_s]` とした JSON または YAML を渡します。実際の映像・開閉値から区間を選びます。`summary.json` の `phases` に各区間の TCP 位置・姿勢の RMSE/P95/最大誤差と接触フレーム数を保存します。
 
 比較の `minimum_collision_distance_m` は MuJoCo の衝突対象ペアについて25 mmまでの符号付き距離です。25 mm は探索範囲内にそれより短い距離が見つからなかったことを示します。接触の有無と補間検査は別に記録します。カメラ本体の box/cylinder、固定側の Convex Mount は Collision Geom に含まれます。現物の追加ケーブルやカバーは作業環境に反映してください。
+
+## LeLab でのエピソード収録・評価
+
+[LeLab の Mocopi / HumanGripper / MuJoCo 収録](lelab_human_gripper_recording.md) に、校正結果の選択、基準点の記録、複数エピソード収録、Resume、変換、レビュー、IK 比較と仮想 Cube 評価の操作をまとめています。

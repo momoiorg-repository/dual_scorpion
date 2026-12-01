@@ -39,7 +39,7 @@ from starlette.types import Scope
 from lerobot.motors.human_gripper import HumanGripperSetupConfig, setup_human_gripper
 
 # Import our custom recording functionality
-from . import camera_reference, datasets as dataset_browser, record as _record
+from . import camera_reference, datasets as dataset_browser, mocopi_recording, record as _record
 
 # Import our custom calibration functionality
 from .calibrate import CalibrationRequest, calibration_manager
@@ -184,6 +184,7 @@ _FLAVOR_CACHE_TTL_SECONDS = 300.0
 
 
 app = FastAPI()
+app.include_router(mocopi_recording.router)
 
 _BROWSER_ORIGINS = [
     f"http://{host}:{port}" for host in ("localhost", "127.0.0.1", "[::1]") for port in (8000, 8080)
@@ -1173,6 +1174,7 @@ def setup_human_gripper_motor(request: HumanGripperSetupConfig) -> dict[str, str
     try:
         if (
             calibration_manager.get_status().calibration_active
+            or mocopi_recording.active()
             or _record.recording_active
             or replay.replay_active
             or rollout.inference_active
@@ -1196,6 +1198,8 @@ def start_human_gripper_calibration(request: HumanGripperSetupConfig) -> dict[st
     """Start a guided calibration for a single HumanGripper."""
     if request.port not in find_available_ports():
         raise HTTPException(status_code=400, detail="The serial port is unavailable. Refresh the ports.")
+    if mocopi_recording.active():
+        raise HTTPException(status_code=409, detail="Stop the current Mocopi recording before calibration.")
     result = calibration_manager.start_calibration(request)
     if not result["success"]:
         raise HTTPException(status_code=409, detail=result["message"])
@@ -1583,6 +1587,7 @@ async def shutdown_event():
     logger.info("🔄 FastAPI shutting down, cleaning up...")
 
     _record.stop_recording_and_wait()
+    mocopi_recording.stop_all()
     handle_stop_teleoperation()
     handle_stop_replay()
     handle_stop_inference()

@@ -52,3 +52,7 @@ LeLab で開くには [LeLab のローカルデータ読み込み](LELAB_INTEGRA
 HumanGripper 付きの head 収録では JPEG エンコードと保存を別スレッドに移しました。保存が8フレーム分以上滞留した場合は、その収録を中断して取り直します。OpenCV の取得完了時刻と Mocopi UDP の PC 受信時刻を使うため、露光から受信までの遅延は同じ時計で測った外部イベントで別に測定します。30 fps 設定でも実効レートが足りない場合は照明、露出、USB 帯域やカメラの対応モードを順に確認し、同じタスク区間で品質を再測定します。
 
 片腕モードは `--side left|right` と `--park-deg` を使います。Dataset の16関節スキーマは維持し、駐機側の角度を固定します。開閉センサーの `observation.gripper.*` に保存するのは収録した側だけです。[片腕 Quick Start](human_gripper_quickstart.md)
+
+## LeLab でのエピソード収録・評価
+
+[LeLab の Mocopi / HumanGripper / MuJoCo 収録](lelab_human_gripper_recording.md) に、校正結果の選択、基準点の記録、複数エピソード収録、Resume、変換、レビュー、IK 比較と仮想 Cube 評価の操作をまとめています。

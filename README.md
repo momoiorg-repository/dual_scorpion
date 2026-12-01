@@ -406,3 +406,7 @@ Apache License 2.0 (see `LICENSE`). Use the assets freely within the terms, and 
 - [実収録の再解析と統合の検証結果](docs/human_gripper_integration_report.md)
 - [衝突回避・30 Hz 同期・片腕 Cube の検証結果](docs/human_gripper_followup_report.md)
 - [With Camera と治具不要校正の検証結果](docs/human_gripper_table_report.md)
+
+### LeLab から連続収録する
+
+`lelab` の **Recording → Mocopi, HumanGripper or MuJoCo recording** で収録方式を選びます。100エピソードの設定、基準点検証、撮り直しと再開、単一 LeRobot Dataset への変換、動画・16チャンネルのレビューは [LeLab 収録ガイド](docs/lelab_human_gripper_recording.md) を参照してください。

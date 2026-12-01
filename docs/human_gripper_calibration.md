@@ -100,3 +100,7 @@ mocopi-dataset human-gripper-evaluate-rigidity --calibration "$CALIBRATION" \
 結果には条件別の見かけの並進・回転オフセットと、保存済み剛体変換からの最大誤差・P95、独立 Base 点の誤差が出ます。`passes: false` の条件で収録する場合は、手首の屈伸やマウントのずれを切り分けてから同じ条件で再測定します。
 
 同じ治具から再取り付けや時間経過を含む保持データを追加採取します。推定が変わる場合はマウントのずれ、手首推定、World のドリフトを確認します。Mocopi のリセットや SLAM マップの変更には新しい登録を用意します。固定カメラの AprilTag を追加する場合は、intrinsics、Camera-to-World と Tag-to-TCP を独立に校正し、同一の評価点・動作で比較します。タグ補正は今回の実装には含めていません。
+
+## LeLab でのエピソード収録・評価
+
+[LeLab の Mocopi / HumanGripper / MuJoCo 収録](lelab_human_gripper_recording.md) に、校正結果の選択、基準点の記録、複数エピソード収録、Resume、変換、レビュー、IK 比較と仮想 Cube 評価の操作をまとめています。

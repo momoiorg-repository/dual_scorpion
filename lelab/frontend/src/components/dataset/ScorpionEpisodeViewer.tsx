@@ -25,11 +25,12 @@ function readSelectedRobotName(): string | null {
 }
 
 export default function ScorpionEpisodeViewer({
-  repoId, episode, frameIndex,
+  repoId, episode, frameIndex, simulationOnly = false,
 }: {
   repoId: string;
   episode: number;
   frameIndex: number;
+  simulationOnly?: boolean;
 }) {
   const { baseUrl, fetchWithHeaders } = useApi();
   const { toast } = useToast();
@@ -45,7 +46,7 @@ export default function ScorpionEpisodeViewer({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || simulationOnly) return;
     const selected = readSelectedRobotName();
     setRobotName(selected);
     const local = loadLocalVisualMapping(selected);
@@ -64,7 +65,7 @@ export default function ScorpionEpisodeViewer({
     return () => {
       cancelled = true;
     };
-  }, [open, baseUrl, fetchWithHeaders]);
+  }, [open, baseUrl, fetchWithHeaders, simulationOnly]);
 
   useEffect(() => {
     if (!open) return;
@@ -177,7 +178,7 @@ export default function ScorpionEpisodeViewer({
         >
           {open ? "Hide joint viewer" : "Show joint viewer"}
         </Button>
-        {open && frame && !hasBackendMapping && (
+        {open && frame && !hasBackendMapping && !simulationOnly && (
           <Button
             size="sm"
             variant="outline"
@@ -196,14 +197,15 @@ export default function ScorpionEpisodeViewer({
               <div className="h-[440px] overflow-hidden rounded-md border border-gray-800">
                 <Suspense fallback={<p className="p-4 text-gray-400">Loading robot model…</p>}>
                   <UrdfViewer
+                    pinBundledModel={simulationOnly}
                     robotModel="dual_scorpion"
                     recordedFrame={frame}
-                    visualMapping={visualMapping}
+                    visualMapping={simulationOnly ? undefined : visualMapping}
                   />
                 </Suspense>
               </div>
 
-              {showAlign && !hasBackendMapping && (
+              {showAlign && !hasBackendMapping && !simulationOnly && (
                 <div className="rounded-md border border-gray-800 bg-gray-950 p-3 text-xs text-gray-200 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>

@@ -1,0 +1,63 @@
+# LeLab で Mocopi と HumanGripper を連続収録する
+
+リポジトリのルートから `lelab` を起動します。開発環境では `uv run --no-sync lelab` でも起動できます。ローカルのフロントエンドをビルドする場合は、先に `npm --prefix lelab/frontend run build` を実行します。トップページの **Recording** にある **Mocopi, HumanGripper or MuJoCo recording** を開きます。
+
+| モード | 収録データ |
+| --- | --- |
+| Leader / Follower | 従来の Recording ダイアログで選んだロボット、リーダー、カメラ |
+| Mocopi | Mocopi 骨格推定と実カメラから従来の Human Pose Dataset を生成 |
+| Mocopi + HumanGripper | Mocopi、HumanGripper の読み取り専用エンコーダ、実カメラ。絶対 TCP を With Camera の IK に渡す |
+| MuJoCo Simulation | スライダーで指令した仮想関節と MuJoCo の実際の関節状態。映像は仮想オーバービューと左右の仮想手首カメラ |
+
+GUI は新しい Dataset を `HF_LEROBOT_HOME/<repo-id>` に保存します。Raw テイクと永続マニフェストは `HF_LEROBOT_HOME/mocopi-recordings/<session-id>/` にあります。物理収録画面から Dual Scorpion へ動作指令は送信されません。
+
+## 準備と校正
+
+1. Mocopi アプリで標準校正を済ませます。UDP 宛先を LeLab が動いている PC に設定します。
+2. [机上校正](human_gripper_calibration.md)に従い、固定指外角、完全閉 CAD 角、基準線、ロボット Base 座標の基準点を確認します。
+3. **Table calibration → CAD contact guide** で左右の接触点画像を確認します。**Record calibration take** または `mocopi-dataset capture` で別々に撮り、**Fit and validate pivot takes** に2つの Raw パスを入力します。
+4. 姿勢、World、開口角の計測は現物で行い、[机上校正手順](human_gripper_quickstart.md)の `human-gripper-table-wizard` か測定レシピを使います。**Enter table measurements** に計測した時刻・座標・角度を入力すれば、その場でレシピを生成して同じ校正処理を実行します。既存レシピも指定できます。この画面から生成する校正は片腕単位です。双腕の場合は既存の双腕レシピを指定します。**Independent rigidity validation** に未使用の計測 JSON を指定できます。
+5. **Calibration JSON** に検証済みの JSON を選び、**Inspect calibration** を開いて、モデル、Calibration ID、接触点、オフセット、位置と角度の検証結果を確認します。Mocopi の Reset やセンサー再装着後は、World と現物の整合を再検証します。
+
+## 収録
+
+1. **Mocopi + HumanGripper** を選びます。Repo ID、Task、エピソード数（例 100）、エピソード時間（例 30 秒）、Reset 時間（例 10 秒）、FPS（例 30）を設定します。片腕収録は駐機腕 8 関節を CAD 度で入力します。
+2. **Devices and tracking** に IP、UDP ポート、Tracking Mode、カメラ解像度・FPS・FOURCC、エンコーダポート・校正ファイル・Sensor ID・Mount ID を入力します。利用できる場合は `/dev/serial/by-id/` のパスを使います。Mocopi とカメラ・エンコーダの状態表示はセッション開始後に更新されます。
+3. **Base reference marks** に `left X Y Z` または `right X Y Z` の行をメートル単位で3点以上入力します。通過済みの校正と同じ World Reference ID を使います。毎回、指定された基準点へ固定指外角で触れて **Mark contact** を押します。全点を採取してからタスクのタイマーが始まり、基準点と Reset 区間はタスクの映像から除外されます。
+4. **Start Recording** で開始します。ライブ表示は既存の With Camera MJCF の hand-6dof IK を使い、最終変換は設定した IK を実行します。プレビューと Raw の書き込みは別に働きます。物理プレビューの映像は実カメラです。MuJoCo Simulation のみ仮想カメラを Dataset に保存します。
+5. → は **Next Episode / Skip Reset**、← は **Re-record Episode**、Esc は **Stop Recording**、Space は **Pause / Resume** です。収録中の一時停止はそのテイクを保留資料として残し、再開すると連続した新しいテイクが始まります。基準点不一致、同期不合格、最終 IK の不合格は採用数に含めません。
+6. ブラウザを閉じてもサーバーで収録を継続します。終了・中断後は **Open a saved session → Resume Session** を使います。途中までを先に使う場合は **Convert Saved Episodes** を選びます。
+
+## 変換とレビュー
+
+- **Batch after recording** は目標数に達してからまとめて IK を実行します。IK で落ちたテイクは保存済み Raw と診断を保ったまま撮り足します。**After each episode** は HumanGripper の各テイクを先に検証・変換します。収録と並行して行うバックグラウンド変換は現在未提供です。
+- **Resume Dataset** は、互換性がある HumanGripper または MuJoCo Dataset に新しいセッションを追加します。FPS、カメラキーとサイズ、チャンネル名・順序、出所と状態の意味、With Camera モデルを確認します。HumanGripper ではテイクごとに校正と World の検証結果を保存するので、適格な再校正後に追加できます。
+- Dataset 追加は別ディレクトリにコピーし、検証後に公開先へ切り替えます。空き容量には Dataset のコピーと新しい動画が入る余裕を確保します。異常終了後は同じセッションの Resume または Convert で再試行できます。最後に公開済みの Dataset と Raw は維持します。未完了のテイクは失敗として一覧に残ります。
+- 変換前は **Exclude from conversion** を使えます。変換済みの場合は採用したいテイクのチェックを残し、新しい Repo ID を入力して **Rebuild selected takes** を実行します。Raw と元の Dataset は保持します。
+- **Episode review** で採用・棄却理由、同期情報、IK 数値を確認します。**View video and channels** で既存の動画・状態・Action グラフを開けます。**Compare IK** は同じ Raw に5方式を適用します。**MuJoCo Replay** はそのテイクの Plan を運動学的に照合します。**Evaluate Cube** は [Cube シーン YAML](real_robot_evaluation.md) を指定して仮想の接触・把持・配置を評価します。
+- **Review / Upload Dataset** から既存のアップロード画面へ進みます。必要に応じて **Private** を選び、送信先を確認してアップロードを明示的に実行します。収録と変換だけではアップロードしません。
+
+HumanGripper の `action` は次フレームの CAD 角、`observation.state` は現在フレームの合成 CAD 角です。順序は右7軸＋グリッパー、左7軸＋グリッパーの16チャンネルです。各エピソードの最初に時刻をリセットします。実測 Robot State として学習に混在させず、実機入力の単位・正規化・並びは利用するポリシーで確認してください。MuJoCo Simulation の Action は同フレームの仮想位置指令、State は動力学で得た仮想関節位置です。
+
+## 同じエンジンを CLI から使う
+
+カメラと UDP の設定は既存の tracking YAML、グリッパーと手首カメラの設定は既存の Capture YAML を使います。例では測定値は省略しています。HumanGripper の `reference_points` に実測した非共線の XYZ をセットしてください。
+
+```bash
+mocopi-dataset record --help
+mocopi-dataset --config config/mocopi/tracking.yaml record \
+  --settings outputs/mocopi/recording-settings.json \
+  --session outputs/mocopi/recording-session \
+  --output outputs/mocopi/recording-dataset
+mocopi-dataset verify --help
+```
+
+設定 JSON の項目は `mode`（`mocopi`、`human-gripper`、`mujoco`）、`repo_id`、`task`、`reference_id`、`num_episodes`、`episode_time_s`、`reset_time_s`、`countdown_s`、`fps`、`calibration`、`accessories`、`side`、`park`、`ik_mode`、`conversion`、`reference_points`、`resume_dataset` などです。基準点の形式は `{"side":"left","robot_point_m":[x,y,z]}` です。同じ設定・フォルダで再開し、収録せず保存済みテイクを変換する場合は `--export-only` を付けます。端末操作は画面に表示されるキーを入力して Enter を押します。
+
+## トラブルシューティング
+
+- 30 FPS 変換は既存の時刻品質基準を適用します。15 Hz のカメラを補間で30 FPSに見せると重複率や間隔の検証で棄却されます。カメラの設定・USB 帯域・実効 FPS を確認してください。
+- Preview が遅延しても、Raw の品質判定は別経路です。**Device Status** とテイクの同期レポートを確認します。露光とデバイス内部の伝送遅延は PC の受信時刻からは測定できません。
+- Mocopi のストリーム世代が変わった場合、通信断や再装着が起きた場合はセッションを停止し、校正と基準点を再確認します。
+- 仮想カメラをヘッドレス Linux で使う場合は `MUJOCO_GL=egl lelab` を使用できます。オフスクリーン出力が対応する解像度から始めます。
+- 物理タスクの成否と実機再生は [実機評価](real_robot_evaluation.md) の事前検証・操作者確認の手順を使います。
