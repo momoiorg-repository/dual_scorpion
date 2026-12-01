@@ -201,8 +201,14 @@ def test_dual_calibration_writes_each_bus_and_prefixed_file(tmp_path):
     manager.device._save_calibration.assert_called_once()
 
 
-def test_bundled_urdf_and_measured_coordinates(client):
-    model_url = "/scorpion-urdf/scorpion.urdf"
+@pytest.mark.parametrize(
+    "model_url",
+    [
+        "/scorpion-urdf/scorpion.urdf",
+        "/scorpion-urdf/variants/wrist_cameras/scorpion_wrist_cameras.urdf",
+    ],
+)
+def test_bundled_urdf_and_measured_coordinates(client, model_url):
     response = client.get(model_url)
     assert response.status_code == 200
     urdf = ET.fromstring(response.content)

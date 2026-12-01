@@ -85,7 +85,12 @@ from .scorpion_mapping import (
     start_mapping_session,
     stop_mapping_session,
 )
-from .scorpion_view import SCORPION_MODEL_DIR, WORKSPACE_ROOT, list_view_mappings, supports_verified_view_mapping
+from .scorpion_view import (
+    SCORPION_MODEL_DIR,
+    WORKSPACE_ROOT,
+    list_view_mappings,
+    supports_verified_view_mapping,
+)
 
 # Import our custom teleoperation functionality
 from .teleoperate import (
@@ -1633,6 +1638,13 @@ app.mount(
     StaticFiles(directory=SCORPION_MODEL_DIR.parent / "default/urdf/meshes", check_dir=False),
     name="scorpion-meshes",
 )
+app.mount(
+    "/scorpion-urdf/variants",
+    StaticFiles(directory=SCORPION_MODEL_DIR.parent / "default/urdf/variants", check_dir=False),
+    name="scorpion-variants",
+)
+
+
 @app.api_route("/scorpion-urdf/scorpion.urdf", methods=["GET", "HEAD"], include_in_schema=False)
 def scorpion_urdf():
     model = SCORPION_MODEL_DIR / "urdf/scorpion.urdf"
