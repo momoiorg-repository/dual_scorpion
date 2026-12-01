@@ -2,7 +2,7 @@
 
 Both wrists carry the integrated SO-101 mount and an InnoMaker U20CAM-1080P-S1 model. The model includes the right and left gripper servos, `r_link_8` and `l_link_8`, and the 16 original movable joints `joint0_R` through `joint7_R` and `joint0_L` through `joint7_L`. Each camera has a mechanical link and a ROS optical frame. The nominal camera settings are 1920 × 1080, 106° horizontal field of view, and 30 Hz for the Gazebo publishers.
 
-Open the standard robot from [default/](../default/README.md). Its meshes and USD layers are also used by the camera configuration. Keep both folders together when copying or mounting the simulation models. For a Git clone with LFS pointers, run `git lfs pull` before loading either configuration.
+This is the model used by LeLab and the default mocopi simulation. It shares meshes and USD layers with the [original model](../default/README.md). Keep both folders together when copying or mounting the simulation models. For a Git clone with LFS pointers, run `git lfs pull` before loading either configuration.
 
 ## MuJoCo
 
@@ -45,7 +45,7 @@ Launch with `gui:=false` for headless joint states and TF. Launch with `publish_
 
 ## Genesis
 
-The [Genesis runner](genesis/run.py) uses the shared camera URDF, its fixed frames and precomputed collision shapes. Set `--camera-output` to save one RGB image from each moving wrist. Omit it for a physics-only run without a camera renderer.
+The [Genesis runner](genesis/run.py) uses the shared camera URDF and its fixed frames. Genesis imports each precomputed collision piece as a convex hull. Set `--camera-output` to save one RGB image from each moving wrist. Omit it for a physics-only run without a camera renderer.
 
 ```sh
 uv run --no-project --with 'genesis-world==1.4.4' --with torch \

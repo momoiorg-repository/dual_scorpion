@@ -9,7 +9,7 @@ git fetch origin
 git pull --ff-only
 export UV_PROJECT_ENVIRONMENT="$PWD/.venv-lelab"
 uv sync --locked --all-packages --extra dual_scorpion --extra lelab
-git lfs pull --include="dual_scorpion_Full_urdf/default/urdf/meshes/visual/*.stl"
+git lfs pull --include="dual_scorpion_Full_urdf/default/urdf/meshes/visual/*.stl,dual_scorpion_Full_urdf/default/urdf/meshes/wrist_cameras/*.stl"
 ```
 
 `UV_PROJECT_ENVIRONMENT` で LeLab 用の環境を作ります。Linux x86-64 で CPU のみを使う場合は `uv sync` に `--extra cpu` を、Pi0.5 を使用する場合は `--extra pi` を追加します。GPU を使う場合は、インストールされる PyTorch と NVIDIA ドライバーの対応を確認してください。LeRobot v0.7.0 では Linux の標準 CUDA ビルドが変更されています。[LeRobot v0.7.0 リリースノート](https://github.com/huggingface/lerobot/releases/tag/v0.7.0)
@@ -57,7 +57,7 @@ LeLab は一度に1つのロボット操作を受け付けます。Dual Scorpion
 ## 収録、可視化、再生
 
 - **収録**ではデータセット名、タスク、FPS、エピソード数を設定します。カメラを確認して開始し、画面のエピソード確定操作でテイクを保存します。終了後にフレーム数とカメラを確認します。Hub へのアップロードは任意です。
-- **Dataset Viewer** ではエピソードの動画、フレーム、関節の動きを確認できます。Scorpion のエピソードで **Show joint viewer** を開くと、同期済みの300 mmモデルを表示します。Hardware Dataset 機能のあるブランチでは、ロボット設定の **Verified URDF mapping** に `config/mocopi/hardware/` 内の実測済みマッピング名を指定して、実機側の角度を URDF と照合できます。左右のグリッパーを動かして表示する場合は、同じ YAML の `view_gripper_deg.left` と `view_gripper_deg.right` にそれぞれ `closed` と `open` の実測モデル角を度で記録します。未マッピングの関節は画面で実測の数値を確認できます。
+- **Dataset Viewer** ではエピソードの動画、フレーム、関節の動きを確認できます。Scorpion のエピソードで **Show joint viewer** を開くと、同期した手首カメラ付きの300 mmモデルを表示します。Hardware Dataset 機能のあるブランチでは、ロボット設定の **Verified URDF mapping** に `config/mocopi/hardware/` 内の実測済みマッピング名を指定して、実機側の角度を URDF と照合できます。左右のグリッパーを動かして表示する場合は、同じ YAML の `view_gripper_deg.left` と `view_gripper_deg.right` にそれぞれ `closed` と `open` の実測モデル角を度で記録します。未マッピングの関節は画面で実測の数値を確認できます。
 - **Replay** は物理 Follower を動かします。対象は関節名が一致する16次元収録です。実行前にエピソードの先頭姿勢へ両腕を合わせてください。開始差が腕で2°、グリッパーで5ポイントを超えると再生を停止します。再生中は **Stop** で中断できます。
 
 LeLab は標準の `HF_LEROBOT_HOME` 配下に置かれた LeRobot v3.0 データセットを検出します。既存の Mocopi 変換データを使う場合は、そのツリーを新しい名前でキャッシュの `local/` 配下にコピーできます。

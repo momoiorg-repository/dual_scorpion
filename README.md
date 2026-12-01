@@ -142,7 +142,7 @@ repository root, on Linux x86-64 for CPU verification, run:
 
 ```bash
 uv sync --locked --all-packages --extra dual_scorpion --extra lelab --extra cpu
-git lfs pull --include="dual_scorpion_Full_urdf/default/urdf/meshes/visual/*.stl"
+git lfs pull --include="dual_scorpion_Full_urdf/default/urdf/meshes/visual/*.stl,dual_scorpion_Full_urdf/default/urdf/meshes/wrist_cameras/*.stl"
 npm --prefix lelab/frontend ci --ignore-scripts
 npm --prefix lelab/frontend run build
 uv run --no-sync lelab --no-open
@@ -154,8 +154,11 @@ and right ports for the physical Leader and Follower, then select the
 calibration for each pair. The same app supports SO-101. The dataset browser
 and training UI accept compatible LeRobot v3.0 datasets.
 
+Dual Scorpion uses the [300 mm model with wrist cameras](dual_scorpion_Full_urdf/with_camera/README.md)
+in LeLab and in the default mocopi simulation.
+
 The [Japanese LeLab guide](docs/LELAB_INTEGRATION.md) covers calibration,
-teleoperation, dataset compatibility, the 300 mm URDF, training, rollout,
+teleoperation, dataset compatibility, training, rollout,
 and local and GitHub Actions tests. The normal integration workflow uses
 CPU tests and hardware mocks.
 
