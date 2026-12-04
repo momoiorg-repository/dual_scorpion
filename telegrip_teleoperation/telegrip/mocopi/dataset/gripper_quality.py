@@ -73,9 +73,11 @@ def camera_measurements(stamps, rows, nominal_fps, writer=None):
     }
 
 
-def sync_report(session, fps, start=None, end=None, *, max_gap_s=0.06):
-    if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(max_gap_s) or max_gap_s <= 0:
-        raise ValueError("Use 1..120 fps and a finite positive synchronization gap")
+def sync_report(session, fps, start=None, end=None, *, max_gap_s=0.06, mocopi_gap_s=None):
+    mocopi_gap_s = max_gap_s if mocopi_gap_s is None else mocopi_gap_s
+    gaps = [max_gap_s, mocopi_gap_s]
+    if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(gaps).all() or min(gaps) <= 0:
+        raise ValueError("Use 1..120 fps and finite positive synchronization gaps")
     start = session.camera_times[0] if start is None else start
     end = common_stream_end(session, max_gap_s) if end is None else end
     if (
@@ -112,7 +114,7 @@ def sync_report(session, fps, start=None, end=None, *, max_gap_s=0.06):
         quality = camera_quality(stamps, grid, 1 / fps, gap_s=max_gap_s)
         enough_fps = (measured["actual_fps"] or 0) >= 0.9 * max(fps, nominal)
         camera_stats[name] = {**measured, **quality, "passes": quality["passes"] and enough_fps}
-    poses = {"mocopi": _motion_window(session.motion_times, grid, max_gap_s)}
+    poses = {"mocopi": _motion_window(session.motion_times, grid, mocopi_gap_s)}
     if session.slam_times is not None:
         poses["slam"] = _motion_window(session.slam_times, grid, max_gap_s)
     nearest_rows = [nearest_index(session.motion_times, t) for t in session.camera_times]
@@ -128,6 +130,24 @@ def sync_report(session, fps, start=None, end=None, *, max_gap_s=0.06):
         "clock": "PC monotonic read/receive times; exposure and transport latency are unmeasured",
         "passes": all(row["passes"] for row in (*camera_stats.values(), *poses.values(), *encoders.values())),
     }
+
+
+def sync_failure_message(report):
+    failures = []
+    for name, row in report["camera"].items():
+        if not row["passes"]:
+            failures.append(
+                f"{name} ({row['actual_fps'] or 0:.1f}/{max(row['requested_fps'], report['fps'])} fps, "
+                f"max frame gap {(row['max_interval_s'] or 0) * 1000:.0f} ms)"
+            )
+    for name, row in {**report["pose"], **report["encoder"]}.items():
+        if not row["passes"]:
+            latency = row.get("read_latency_s")
+            details = f"{row['missing_grid_frames']} unsynchronized frames"
+            if latency is not None:
+                details += f", max read latency {latency['max'] * 1000:.0f} ms"
+            failures.append(f"{name} ({details})")
+    return "Synchronization failed for " + ", ".join(failures)
 
 
 def _motion_window(stamps, grid, max_gap_s):

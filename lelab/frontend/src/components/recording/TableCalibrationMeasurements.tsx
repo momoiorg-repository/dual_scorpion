@@ -12,6 +12,8 @@ const inputs = [
   ["position_validation", "Independent registration, time (s) and Base XYZ (m) on each line"],
   ["orientation_fit", "Orientation fit, time (s) and signed axes along table +X and +Z"],
   ["orientation_validation", "Independent orientation, time (s) and signed axes along table +X and +Z"],
+  ["max_registration_mm", "Position tolerance (mm, optional; default 5 or 40 in Mocopi mode)"],
+  ["max_orientation_deg", "Orientation tolerance (deg, optional; default 3 or 20 in Mocopi mode)"],
   ["human_closed_count", "Closed HumanGripper encoder count"],
   ["motor_calibration", "HumanGripper motor calibration JSON path"],
   ["gripper_basis", "Physical angle measurement method"],

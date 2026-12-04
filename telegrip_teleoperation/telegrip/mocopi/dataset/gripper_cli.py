@@ -39,7 +39,8 @@ def add_commands(sub):
     for option in ("fit", "validation", "output"):
         table_pivot.add_argument(f"--{option}", required=True)
     table_pivot.add_argument("--side", choices=tuple(BONES), required=True)
-    table_pivot.add_argument("--max-contact-mm", type=float, default=5)
+    table_pivot.add_argument("--max-contact-mm", type=float, default=None)
+    table_pivot.add_argument("--pivot-mode", choices=("strict", "mocopi"), default="strict")
     table_pivot.add_argument("--fit-crop-s", type=float, nargs=2)
     table_pivot.add_argument("--validation-crop-s", type=float, nargs=2)
     pivot = sub.add_parser(
@@ -199,15 +200,21 @@ def dispatch(args, config):
                 support=args.support,
                 view_mapping=args.view_mapping,
             )
+        from .gripper_calibration import MOCOPI_PIVOT_CONTACT_M, TABLE_PIVOT_CONTACT_M
+
+        default_contact = (
+            MOCOPI_PIVOT_CONTACT_M if args.pivot_mode == "mocopi" else TABLE_PIVOT_CONTACT_M
+        )
         return table_wizard.pivot_preview(
             config,
             args.fit,
             args.validation,
             args.side,
-            args.max_contact_mm / 1000,
+            default_contact if args.max_contact_mm is None else args.max_contact_mm / 1000,
             args.fit_crop_s,
             args.validation_crop_s,
             output=args.output,
+            pivot_mode=args.pivot_mode,
         )
     if command == "human-gripper-check-calibration":
         return bundle.load_calibration(args.calibration, config)

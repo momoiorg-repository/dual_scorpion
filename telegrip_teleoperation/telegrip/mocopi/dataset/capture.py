@@ -25,6 +25,10 @@ REQUIRED_BONES = (0, 10, 12, 13, 14, 16, 17, 18)
 SCHEMA = "dual_scorpion.mocopi.capture.v1"
 
 
+class CaptureRejectedError(ValueError):
+    """A take failed while its devices can still be used for another take."""
+
+
 def _count_rows_until(path, end_s):
     path = Path(path)
     if not path.is_file():
@@ -479,7 +483,7 @@ def capture_session(
                 raise RuntimeError("Capture stopped while waiting for Mocopi")
             stop.wait(0.01)
         if errors:
-            raise RuntimeError(f"mocopi receiver failed: {errors[0]}")
+            raise RuntimeError(f"mocopi receiver failed: {errors[0]}") from errors[0]
         if not ready.is_set() or not slam_ready.is_set():
             raise RuntimeError("No mocopi/SLAM frames. Restart SEND and check tracking and UDP ports")
         if camera is None:
@@ -558,6 +562,8 @@ def capture_session(
         if errors:
             raise RuntimeError(str(errors[0])) from errors[0]
         if not counts["camera_frames"] or not counts["mocopi_frames"]:
+            if keep_devices and manual_stop.is_set():
+                raise CaptureRejectedError("Episode ended before a camera frame and Mocopi sample were saved")
             raise RuntimeError("No camera or mocopi frames recorded")
         metadata["status"] = "complete"
     except BaseException:

@@ -3,11 +3,14 @@
 import json
 import re
 import threading
+import time
 import uuid
+from collections import deque
 from contextlib import suppress
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,9 +35,11 @@ ACTIVE_PHASES = {
 }
 _registry = {}
 _jobs = {}
+_stationary_session = None
 _replay_preflights = {}
 _lock = threading.RLock()
 source_factory = None  # Offline tests inject fake camera, Mocopi and encoder sources.
+stationary_receiver_factory = None  # Offline tests inject a fake Mocopi receiver.
 
 
 class GripperDevice(BaseModel):
@@ -43,6 +48,7 @@ class GripperDevice(BaseModel):
     motor_calibration: str
     sensor_id: str
     mount_id: str
+    invert: bool | None = None
 
 
 class StartRequest(BaseModel):
@@ -63,11 +69,12 @@ class StartRequest(BaseModel):
     park: list[float] | None = None
     obstacles: str | None = None
     cube_scene: str | None = None
-    ik_mode: str = "collision-aware"
+    ik_mode: str = "hand-6dof"
     conversion: Literal["batch", "episode"] = "batch"
     reference_points: list[dict] = Field(default_factory=list, max_length=30)
     preview: bool = True
     raw_only: bool = False
+    pivot_mode: Literal["strict", "mocopi"] = "strict"
     fake: bool = False
     resume_dataset: bool = False
     host: str = "0.0.0.0"
@@ -106,7 +113,66 @@ class CalibrationJob(BaseModel):
     measurements: dict | None = None
     measurement: str | None = None
     calibration: str | None = None
-    max_contact_mm: float = Field(5, gt=0, le=30)
+    pivot_mode: Literal["strict", "mocopi"] = "strict"
+    support: Literal["edge", "plane", "vertical"] = "edge"
+    max_contact_mm: float | None = Field(None, gt=0, le=100)
+    max_registration_mm: float | None = Field(None, gt=0, le=150)
+    max_orientation_deg: float | None = Field(None, gt=0, le=60)
+
+
+class PivotSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fit: str
+    validation: str
+    pivot_mode: Literal["strict", "mocopi"] = "mocopi"
+    max_contact_mm: float | None = Field(None, gt=0, le=100)
+    sensor_id: str | None = None
+    mount_id: str | None = None
+    motor_calibration: str | None = None
+
+
+class StationaryCalibrationStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    calibration_mode: Literal["desk_5pt", "neutral_pose"] = "desk_5pt"
+    pose_preset: Literal["forward_cam_up", "vertical_cam_forward", "vertical_cam_back"] = "forward_cam_up"
+    side: Literal["left", "right"] = "right"
+    sides: list[Literal["left", "right"]] | None = None
+    reference_id: str
+    host: str = "0.0.0.0"
+    port: int = Field(12351, ge=1024, le=65535)
+    source_ip: str | None = None
+    tracking_mode: Literal["standard", "upper_body"] = "upper_body"
+    sensor_id: str = "mocopi-wrist"
+    mount_id: str = "wrist-strap"
+    physical_contact_evidence: str = "Fixed finger tip aligned to measured desk marks"
+    wrist_to_tcp_mm: list[float] = Field(default_factory=lambda: [0.0, 70.0, 0.0], min_length=3, max_length=3)
+    pivot_sources: dict[Literal["left", "right"], PivotSource] = Field(default_factory=dict)
+    table_marks_base_m: dict[Literal["origin", "x_inward", "y_along"], list[float]] | None = None
+    max_registration_mm: float = Field(50.0, gt=0, le=150)
+    max_orientation_deg: float = Field(20.0, gt=0, le=60)
+    closed_cad_deg: float | None = None
+    view_mapping: str | None = None
+    motor_calibration: str | None = None
+    fake: bool = False
+
+
+class StationarySampleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    side: Literal["left", "right"] | None = None
+    split: Literal["fit", "validation"]
+    kind: Literal["position", "orientation", "neutral"]
+    index: int = Field(ge=0, le=30)
+    robot_point_m: list[float] | None = None
+    axes: list[str] | None = None
+    axis_frame: Literal["alignment", "tcp"] = "alignment"
+    duration_s: float = Field(0.45, ge=0.05, le=3.0)
+
+
+class StationaryFinishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_registration_mm: float | None = Field(None, gt=0, le=150)
+    max_orientation_deg: float | None = Field(None, gt=0, le=60)
+    wrist_to_tcp_mm: list[float] | None = Field(None, min_length=3, max_length=3)
 
 
 class EpisodeJob(BaseModel):
@@ -120,6 +186,10 @@ class RebuildRequest(BaseModel):
     repo_id: str
     attempts: list[int] = Field(min_length=1, max_length=1000)
     ik_mode: str
+
+
+class PlaybackRequest(BaseModel):
+    calibration: str | None = None
 
 
 class ReplayPreflight(BaseModel):
@@ -173,6 +243,21 @@ def _path(value):
     return str(path)
 
 
+def _recording_gripper_calibration(path):
+    """Select the verified closure adjustment for this calibration, if one has been recorded."""
+    current = json.loads(Path(path).read_text(encoding="utf-8"))
+    identity = current.get("calibration_id", "")
+    if not isinstance(identity, str) or not re.fullmatch(r"[a-f0-9]{64}", identity):
+        return path
+    candidate = STATE_DIR / "jobs" / f"gripper-closure-{identity}" / "calibration.json"
+    if candidate.is_file():
+        correction = json.loads(candidate.read_text(encoding="utf-8"))
+        if correction.get("gripper_closure", {}).get("source_calibration_id") != identity:
+            raise ValueError("The saved gripper closure adjustment belongs to a different calibration")
+        return _path(candidate)
+    return path
+
+
 def _device(value, kind):
     if kind == "camera" and isinstance(value, int) and 0 <= value <= 64:
         return value
@@ -204,35 +289,73 @@ def _manager(id):
         return _registry[id]
 
 
+_OFFLINE_JOB_KINDS = frozenset(
+    {"calibration-cad", "calibration-pivot", "calibration-calibrate", "calibration-rigidity"}
+)
+
+
 def active():
-    return any(item.worker and item.worker.is_alive() for item in tuple(_registry.values())) or any(
-        job.get("kind") == "camera-test" and job["status"] == "running" for job in tuple(_jobs.values())
+    return (
+        bool(_stationary_session and _stationary_session.active)
+        or any(item.worker and item.worker.is_alive() for item in tuple(_registry.values()))
+        or any(
+            job.get("kind") == "camera-test" and job["status"] == "running" for job in tuple(_jobs.values())
+        )
     )
 
 
-def _ensure_idle():
+def _busy_reasons(*, ignore_stationary: bool = False, ignore_offline_jobs: bool = False) -> list[str]:
     from . import record, replay, rollout, scorpion_mapping, teleoperate
     from .calibrate import calibration_manager
 
-    if (
-        active()
-        or any(job["status"] == "running" for job in tuple(_jobs.values()))
-        or record.recording_active
-        or replay.replay_active
-        or scorpion_mapping.mapping_active
-        or rollout.inference_active
-        or teleoperate.teleoperation_busy()
-        or calibration_manager.get_status().calibration_active
-    ):
-        raise ValueError("Stop the current recording or device session first")
+    reasons: list[str] = []
+    if not ignore_stationary and _stationary_session and _stationary_session.active:
+        reasons.append("calibration capture session")
+    if any(item.worker and item.worker.is_alive() for item in tuple(_registry.values())):
+        reasons.append("Mocopi recording")
+    running_jobs = [
+        job.get("kind") or "background job"
+        for job in tuple(_jobs.values())
+        if job["status"] == "running"
+        and (not ignore_offline_jobs or job.get("kind") not in _OFFLINE_JOB_KINDS)
+    ]
+    if running_jobs:
+        reasons.append(f"running job ({', '.join(running_jobs)})")
+    if record.recording_active:
+        reasons.append("robot recording")
+    if replay.replay_active:
+        reasons.append("replay")
+    if scorpion_mapping.mapping_active:
+        reasons.append("Scorpion mapping")
+    if rollout.inference_active:
+        reasons.append("policy inference")
+    if teleoperate.teleoperation_busy():
+        reasons.append("teleoperation")
+    if calibration_manager.get_status().calibration_active:
+        reasons.append("motor calibration")
+    return reasons
+
+
+def _ensure_idle(*, allow_stationary_replace: bool = False, ignore_offline_jobs: bool = False):
+    reasons = _busy_reasons(
+        ignore_stationary=allow_stationary_replace,
+        ignore_offline_jobs=ignore_offline_jobs,
+    )
+    if reasons:
+        raise ValueError(f"Stop the current recording or device session first ({', '.join(reasons)})")
 
 
 @router.get("/serial-ports")
 def serial_ports():
     from .utils.config import find_available_ports
 
-    stable = [str(path) for path in Path("/dev/serial/by-id").glob("*") if path.is_char_device()]
-    return {"ports": sorted(stable) + find_available_ports()}
+    stable_paths = sorted(path for path in Path("/dev/serial/by-id").glob("*") if path.is_char_device())
+    stable = [str(path) for path in stable_paths]
+    by_id = {str(path.resolve()): str(path) for path in stable_paths}
+    available = [
+        port for port in find_available_ports() if not re.fullmatch(r"/dev/tty(?:\d*|printk|S\d+)", port)
+    ]
+    return {"ports": stable + available, "by_id": by_id}
 
 
 @router.get("/sessions")
@@ -255,6 +378,7 @@ def sessions():
 
 @router.get("/calibrations")
 def calibrations():
+    from telegrip.mocopi.dataset.gripper_calibration import nominal_gripper_inverted
 
     paths = [*(WORKSPACE / "outputs/mocopi").glob("*.json")]
     paths.extend(STATE_DIR.glob("jobs/*/calibration.json"))
@@ -276,6 +400,20 @@ def calibrations():
                     "world": doc["world"],
                     "sides": list(doc["sides"]),
                     "evidence": doc["evidence"],
+                    "gripper_invert_default": {
+                        side: nominal_gripper_inverted(profile["gripper"])
+                        for side, profile in doc["sides"].items()
+                    },
+                    "manual_offset": all(
+                        "wrist_to_tcp_in_tcp_m" in (profile.get("pivot") or {})
+                        for profile in doc["sides"].values()
+                    ),
+                    "gripper_closure_for": (doc.get("gripper_closure") or {}).get("source_calibration_id"),
+                    "working_closed_counts": {
+                        side: profile["gripper"]["working_closed_count"]
+                        for side, profile in doc["sides"].items()
+                        if "working_closed_count" in profile["gripper"]
+                    },
                 }
             )
         except (OSError, ValueError, KeyError):
@@ -371,6 +509,8 @@ def start(request: StartRequest):
                 accessory_path.write_text(json.dumps({"grippers": grippers, "wrist_cameras": wrist_cameras}))
             if model["calibration"]:
                 model["calibration"] = _path(model["calibration"])
+                if request.mode == "human-gripper":
+                    model["calibration"] = _recording_gripper_calibration(model["calibration"])
             if model["obstacles"]:
                 model["obstacles"] = _path(model["obstacles"])
             if model["cube_scene"]:
@@ -429,14 +569,15 @@ def status(id: str):
 
 @router.post("/sessions/{id}/{action}")
 def control(
-    id: str, action: Literal["next", "rerecord", "pause", "resume", "stop", "mark", "restart", "export"]
+    id: str,
+    action: Literal["next", "rerecord", "pause", "resume", "stop", "mark", "restart", "export", "retry-ik"],
 ):
     try:
         item = _manager(id)
-        if action in ("restart", "export"):
+        if action in ("restart", "export", "retry-ik"):
             with follower_lock, _lock:
                 _ensure_idle()
-                item.start(export_only=action == "export")
+                item.start(export_only=action != "restart", retry_ik=action == "retry-ik")
         else:
             item.control(action)
         return {"id": id, **item.status()}
@@ -660,6 +801,46 @@ def exclude_attempt(id: str, attempt: int):
     return {"id": id, **item.status()}
 
 
+@router.post("/sessions/{id}/attempt/{attempt}/playback")
+def prepare_take_playback(id: str, attempt: int, request: PlaybackRequest):
+    from .mocopi_playback import prepare_playback
+
+    manager = _manager(id)
+    status = manager.status()
+    rows = status["episodes"]
+    if not 0 <= attempt < len(rows):
+        raise HTTPException(404, "Unknown attempt")
+    row = rows[attempt]
+    if row["status"] in ("recording", "validating", "saving") or (
+        status.get("current_phase") == "converting"
+        and (row["status"] == "accepted" or row.get("can_retry_ik"))
+    ):
+        raise HTTPException(409, "Wait for this take to finish saving")
+    try:
+        return prepare_playback(manager, row, _path(request.calibration) if request.calibration else None)
+    except (ValueError, OSError, KeyError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get("/sessions/{id}/attempt/{attempt}/playback/{video_id}.mp4")
+def take_playback_video(id: str, attempt: int, video_id: str):
+    from .mocopi_playback import attempt_folder
+
+    if attempt < 0 or not re.fullmatch(r"[a-f0-9]{32}", id) or not re.fullmatch(r"[a-f0-9]{64}", video_id):
+        raise HTTPException(404, "Unknown playback video")
+    session = (STATE_DIR / id).resolve()
+    if session.parent != STATE_DIR.resolve():
+        raise HTTPException(404, "Unknown playback video")
+    try:
+        folder = attempt_folder(session, attempt)
+    except ValueError as exc:
+        raise HTTPException(404, "Unknown playback video") from exc
+    path = (folder / "playback" / f"{video_id}.mp4").resolve()
+    if not path.is_relative_to(folder) or not path.is_file():
+        raise HTTPException(404, "Unknown playback video")
+    return FileResponse(path, media_type="video/mp4")
+
+
 @router.post("/sessions/{id}/rebuild/dataset")
 def rebuild_dataset(id: str, body: RebuildRequest):
     from telegrip.mocopi.dataset import episode_batch, gripper_pipeline
@@ -682,12 +863,21 @@ def rebuild_dataset(id: str, body: RebuildRequest):
     selected = sorted(set(body.attempts))
     if any(attempt not in rows for attempt in selected):
         raise HTTPException(400, "Select accepted or converted HumanGripper takes")
+    try:
+        calibration_path = _recording_gripper_calibration(manager.settings.calibration)
+    except (ValueError, OSError) as exc:
+        raise _api_error(exc) from exc
 
     def run(root):
         entries = []
         for attempt in selected:
-            row = manager._make_plan(rows[attempt], mode=body.ik_mode, destination=root / f"take-{attempt}")
-            entries.append({**row, "calibration": manager.settings.calibration})
+            row = manager._make_plan(
+                rows[attempt],
+                mode=body.ik_mode,
+                destination=root / f"take-{attempt}",
+                calibration_path=calibration_path,
+            )
+            entries.append({**row, "calibration": calibration_path})
         result = episode_batch.build(manager.config, entries, output, body.repo_id)
         result.pop("indices", None)
         return result
@@ -706,7 +896,7 @@ def verify_recorded_dataset(id: str):
     return _job(lambda _: verify_dataset(item.dataset_root, config=item.config))
 
 
-def _write_table_recipe(root, body):
+def _write_table_recipe(root, body, max_contact_m):
     from telegrip.mocopi.dataset import gripper_bundle as bundle, table_calibration as table, table_wizard
     from telegrip.mocopi.dataset.session import Session
 
@@ -750,7 +940,18 @@ def _write_table_recipe(root, body):
         "method": table.METHOD,
         "world": bundle.world_context(source),
         "evidence": source.meta["source"],
-        "max_contact_m": body.max_contact_mm / 1000,
+        "pivot_mode": body.pivot_mode,
+        "max_contact_m": max_contact_m,
+        **(
+            {"max_registration_m": body.max_registration_mm / 1000}
+            if body.max_registration_mm is not None
+            else {}
+        ),
+        **(
+            {"max_orientation_deg": body.max_orientation_deg}
+            if body.max_orientation_deg is not None
+            else {}
+        ),
         "observation_session": fit,
         "table_marks_base_m": data["table_marks_base_m"],
         "registration": registration,
@@ -782,6 +983,12 @@ def calibration_job(body: CalibrationJob):
     if active():
         raise HTTPException(409, "Finish the recording before running calibration")
     from telegrip.mocopi.dataset import gripper_bundle as bundle, gripper_quality, table_wizard
+    from telegrip.mocopi.dataset.gripper_calibration import MOCOPI_PIVOT_CONTACT_M, TABLE_PIVOT_CONTACT_M
+
+    default_contact_m = (
+        MOCOPI_PIVOT_CONTACT_M if body.pivot_mode == "mocopi" else TABLE_PIVOT_CONTACT_M
+    )
+    max_contact_m = default_contact_m if body.max_contact_mm is None else body.max_contact_mm / 1000
 
     def run(root):
         cfg = _config()
@@ -791,22 +998,27 @@ def calibration_job(body: CalibrationJob):
                 root / "cad",
                 side=body.side,
                 closed=body.closed_cad_deg,
-                support="edge",
+                support=body.support,
                 view_mapping=_path(body.view_mapping) if body.view_mapping else None,
             )
         if body.command == "pivot":
-            return table_wizard.pivot_preview(
+            fit_path, val_path = _path(body.fit), _path(body.validation)
+            result = table_wizard.pivot_preview(
                 cfg,
-                _path(body.fit),
-                _path(body.validation),
+                fit_path,
+                val_path,
                 body.side,
-                body.max_contact_mm / 1000,
+                max_contact_m,
                 output=root / "pivot",
+                pivot_mode=body.pivot_mode,
             )
+            return {**result, "fit_path": fit_path, "validation_path": val_path}
         if body.command == "calibrate":
             return bundle.build_calibration(
                 cfg,
-                _write_table_recipe(root, body) if body.measurements is not None else _path(body.recipe),
+                _write_table_recipe(root, body, max_contact_m)
+                if body.measurements is not None
+                else _path(body.recipe),
                 root / "calibration.json",
                 report_dir=root / "diagnostics",
             )
@@ -815,7 +1027,7 @@ def calibration_job(body: CalibrationJob):
         bundle.write_new_json(root / "rigidity.json", report)
         return {**report, "report_path": str(root / "rigidity.json"), "files": ["rigidity.json"]}
 
-    return _job(run)
+    return _job(run, kind=f"calibration-{body.command}")
 
 
 @router.post("/sessions/{id}/evaluation/run")
@@ -926,7 +1138,662 @@ def _save_ik_plot(results, directory, selected_side):
         figure.savefig(directory / f"summary.{extension}")
 
 
+@router.get("/recent-pivots")
+def recent_pivots():
+    """Find the most recent accepted fit/validation pivot raw takes per side."""
+    takes: dict[tuple[str, str], dict[str, tuple[float, str, str]]] = {}
+    pattern = re.compile(r"^table pivot (left|right) (fit|validation)$", re.IGNORECASE)
+    for path in sorted(STATE_DIR.glob("*/recording.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        settings = doc.get("settings") or {}
+        if not settings.get("raw_only"):
+            continue
+        match = pattern.match(str(settings.get("task") or "").strip())
+        if not match:
+            continue
+        side, kind = match.group(1).lower(), match.group(2).lower()
+        ref = str(settings.get("reference_id") or "").strip()
+        if not ref:
+            continue
+        accepted = next((ep for ep in doc.get("episodes", []) if ep.get("status") == "accepted"), None)
+        if not accepted or not accepted.get("raw"):
+            continue
+        raw_dir = Path(accepted["raw"])
+        if not (raw_dir / "mocopi.jsonl").is_file() or not (raw_dir / "session.json").is_file():
+            continue
+        bucket = takes.setdefault((side, ref), {})
+        if kind not in bucket:
+            bucket[kind] = (path.stat().st_mtime, str(raw_dir), str(settings.get("pivot_mode") or "mocopi"))
+
+    latest_by_side: dict[str, dict] = {}
+    pairs: list[dict] = []
+    for (side, ref), bucket in takes.items():
+        if "fit" not in bucket or "validation" not in bucket:
+            continue
+        fit_t, fit_raw, fit_mode = bucket["fit"]
+        val_t, val_raw, val_mode = bucket["validation"]
+        entry = {
+            "side": side,
+            "reference_id": ref,
+            "fit": fit_raw,
+            "validation": val_raw,
+            "pivot_mode": "mocopi" if "mocopi" in (fit_mode, val_mode) else "strict",
+            "updated_at": max(fit_t, val_t),
+        }
+        pairs.append(entry)
+    pairs.sort(key=lambda item: item["updated_at"], reverse=True)
+    for item in pairs:
+        latest_by_side.setdefault(item["side"], item)
+    return {"latest_by_side": latest_by_side, "pairs": pairs[:12]}
+
+
+class _StationaryCalibrationSession:
+    """Live Mocopi-only capture for desk-mark & orientation calibration (with or without Pivot sweeps)."""
+
+    def __init__(self, body: StationaryCalibrationStart, cfg: dict):
+        from telegrip.mocopi.dataset import (
+            gripper_bundle as bundle,
+            gripper_calibration as gc,
+            table_calibration as table,
+        )
+        from telegrip.mocopi.dataset.session import Session
+        from telegrip.mocopi.receiver import MocopiReceiver
+
+        from lerobot.utils.constants import HF_LEROBOT_CALIBRATION, TELEOPERATORS
+
+        active_sides = list(dict.fromkeys(body.sides)) if body.sides else [body.side]
+        if not active_sides or any(s not in ("left", "right") for s in active_sides):
+            raise ValueError("Select left, right, or both sides")
+        if not body.reference_id.strip():
+            raise ValueError("Enter a World reference ID")
+        if not body.sensor_id.strip() or not body.mount_id.strip() or not body.physical_contact_evidence.strip():
+            raise ValueError("Enter the sensor ID, mount ID, and contact evidence")
+        wrist_to_tcp_m = np.asarray(body.wrist_to_tcp_mm, dtype=float) / 1000.0
+        if not np.isfinite(wrist_to_tcp_m).all() or np.linalg.norm(wrist_to_tcp_m) > 0.5:
+            raise ValueError("Enter a finite wrist-to-TCP offset within 500 mm")
+
+        if body.calibration_mode == "desk_5pt":
+            if body.table_marks_base_m is None:
+                raise ValueError("Specify table_marks_base_m for desk_5pt calibration")
+            table.table_axes(body.table_marks_base_m)
+        view_path = _path(body.view_mapping) if body.view_mapping else None
+        primary_side = body.side if body.side in active_sides else active_sides[0]
+
+        motor_paths: dict[str, str | None] = {}
+        resolved_motors: dict[str, str] = {}
+        pivot_paths: dict[str, dict] = {}
+        world_context = None
+        evidence = None
+        for side in active_sides:
+            src = body.pivot_sources.get(side)
+            used_fallback = False
+            if src and src.motor_calibration:
+                raw_motor = src.motor_calibration
+            elif side == primary_side and body.motor_calibration:
+                raw_motor = body.motor_calibration
+                used_fallback = True
+            else:
+                raw_motor = None
+            m_path = _path(raw_motor) if raw_motor else None
+            if m_path and used_fallback:
+                expected_key = f"HumanGripper_{side[0].upper()}"
+                other_key = f"HumanGripper_{'R' if side == 'left' else 'L'}"
+                try:
+                    loaded = json.loads(Path(m_path).read_text(encoding="utf-8"))
+                    if expected_key not in loaded and other_key in loaded:
+                        m_path = None
+                except (OSError, ValueError):
+                    pass
+            table.encoder_gripper(cfg, side, m_path, view_path)
+            motor_paths[side] = m_path
+            resolved_motors[side] = m_path or str(
+                HF_LEROBOT_CALIBRATION / TELEOPERATORS / "human_gripper" / f"HumanGripper_{side[0].upper()}.json"
+            )
+            if src is not None:
+                fit_p, val_p = _path(src.fit), _path(src.validation)
+                fit_sess = Session(fit_p)
+                ctx = bundle.world_context(fit_sess)
+                ev = fit_sess.meta["source"]
+                if world_context is None:
+                    world_context, evidence = ctx, ev
+                elif world_context != ctx or evidence != ev:
+                    raise ValueError(
+                        "Left and right Pivot takes must share the same Mocopi World reference ID and source"
+                    )
+                pivot_paths[side] = {
+                    "fit": fit_p,
+                    "validation": val_p,
+                    "pivot_mode": src.pivot_mode,
+                    "max_contact_mm": src.max_contact_mm,
+                    "sensor_id": (src.sensor_id or f"mocopi-{side}-wrist").strip(),
+                    "mount_id": (src.mount_id or body.mount_id).strip(),
+                }
+
+        if world_context is None:
+            world_context = {
+                "reference_id": body.reference_id.strip(),
+                "source": "mocopi",
+                "head_calibration_sha256": None,
+                "tracking_mode": body.tracking_mode,
+            }
+            evidence = "fake" if body.fake else "real"
+
+        self.id = uuid.uuid4().hex
+        self.body = body
+        self.calibration_mode = body.calibration_mode
+        self.pose_preset = body.pose_preset
+        self.active_sides = active_sides
+        self.primary_side = primary_side
+        self.world_context = world_context
+        self.evidence = evidence
+        self.cfg = {**cfg, "mocopi": {**cfg["mocopi"], "tracking_mode": world_context["tracking_mode"]}}
+        self.motor_paths = motor_paths
+        self.resolved_motor_paths = resolved_motors
+        self.motor_path = motor_paths[primary_side]
+        self.resolved_motor_path = resolved_motors[primary_side]
+        self.pivot_paths = pivot_paths
+        self.view_path = view_path
+        self.root = STATE_DIR / "jobs" / self.id
+        self.bone_ids = {side: int(gc.BONES[side]) for side in active_sides}
+        self.bone_id = self.bone_ids[primary_side]
+        self.lock = threading.RLock()
+        self.stop_event = threading.Event()
+        self.active = True
+        self.started = time.monotonic()
+        self.origin_t: float | None = None
+        self.frames = 0
+        self.last_time: float | None = None
+        self.last_bones: list[int] = []
+        self.last_wrist_mm: list[float] | None = None
+        self.last_wrist_mm_by_side: dict[str, list[float]] = {}
+        self.last_epoch: int | None = None
+        self.error: str | None = None
+        self.recent = deque(maxlen=300)
+        self.raw_rows: dict[str, list[dict]] = {"fit": [], "validation": []}
+        self.last_frame_id: dict[str, int] = {"fit": -1, "validation": -1}
+        self.last_ts: dict[str, float] = {"fit": -1.0, "validation": -1.0}
+        self.samples: dict[str, dict[tuple[str, int], dict]] = {
+            "fit_position": {},
+            "validation_position": {},
+            "fit_orientation": {},
+            "validation_orientation": {},
+            "fit_neutral": {},
+            "validation_neutral": {},
+        }
+        self.attempt = 0
+
+        if stationary_receiver_factory is not None:
+            self.receiver = stationary_receiver_factory(body)
+        else:
+            self.receiver = MocopiReceiver(
+                host=body.host,
+                port=body.port,
+                source_ip=body.source_ip or None,
+                offset_s=cfg["mocopi"].get("timestamp_offset_s", 0.0),
+            )
+        self.thread = threading.Thread(target=self._poll_loop, daemon=True)
+        self.thread.start()
+
+    def _poll_loop(self):
+        from telegrip.mocopi.dataset.capture import REQUIRED_BONES
+        from telegrip.mocopi.geometry import validate_pose
+
+        required = set(REQUIRED_BONES)
+        while not self.stop_event.is_set():
+            try:
+                batch = self.receiver.poll()
+            except Exception as exc:
+                with self.lock:
+                    self.error = str(exc)
+                time.sleep(0.05)
+                continue
+            now = time.monotonic()
+            if batch:
+                with self.lock:
+                    for sample in batch:
+                        if not required <= sample.bones.keys():
+                            continue
+                        if self.origin_t is None:
+                            self.origin_t = sample.timestamp
+                        rel_t = float(sample.timestamp - self.origin_t)
+                        bones = {str(k): validate_pose(v).tolist() for k, v in sample.bones.items() if k <= 18}
+                        row = {
+                            "timestamp_s": rel_t,
+                            "frame_id": int(sample.frame_id),
+                            "stream_epoch": sample.stream_epoch,
+                            "bones": bones,
+                        }
+                        self.recent.append((now, row))
+                        self.frames += 1
+                        self.last_time = now
+                        self.last_bones = sorted(sample.bones)
+                        self.last_epoch = sample.stream_epoch
+                        for side, bone_id in self.bone_ids.items():
+                            wrist = np.asarray(bones[str(bone_id)], dtype=float)[:3, 3] * 1000.0
+                            self.last_wrist_mm_by_side[side] = [round(float(v), 1) for v in wrist]
+                        self.last_wrist_mm = self.last_wrist_mm_by_side.get(self.primary_side)
+                        self.error = None
+            time.sleep(0.01)
+
+    def status(self):
+        with self.lock:
+            elapsed = max(time.monotonic() - self.started, 0.001)
+            age = None if self.last_time is None else max(0.0, time.monotonic() - self.last_time)
+            return {
+                "id": self.id,
+                "active": self.active,
+                "calibration_mode": self.calibration_mode,
+                "pose_preset": self.pose_preset,
+                "side": self.primary_side,
+                "sides": list(self.active_sides),
+                "pivot_sides": sorted(self.pivot_paths),
+                "reference_id": self.world_context["reference_id"],
+                "hz": round(self.frames / elapsed, 1) if self.frames else 0.0,
+                "age_s": None if age is None else round(age, 2),
+                "frames": self.frames,
+                "bones": self.last_bones,
+                "wrist_mm": self.last_wrist_mm,
+                "wrist_mm_by_side": dict(self.last_wrist_mm_by_side),
+                "stream_epoch": self.last_epoch,
+                "error": self.error,
+                "samples": {
+                    key: [dict(entry) for _, entry in sorted(bucket.items())]
+                    for key, bucket in self.samples.items()
+                },
+            }
+
+    def capture_sample(self, req: StationarySampleRequest):
+        from telegrip.mocopi.dataset import table_calibration as table
+
+        if not self.active:
+            raise ValueError("Calibration session is already closed")
+        sample_side = req.side or self.primary_side
+        if sample_side not in self.bone_ids:
+            raise ValueError(f"Side {sample_side} is not enabled in this calibration session")
+        if req.kind == "position":
+            if req.robot_point_m is None or len(req.robot_point_m) != 3:
+                raise ValueError("Specify robot_point_m as three finite metres")
+            point = [float(v) for v in req.robot_point_m]
+            if not np.isfinite(point).all():
+                raise ValueError("robot_point_m must contain finite numbers")
+            axes = None
+        elif req.kind == "orientation":
+            if req.axes is None or len(req.axes) != 2:
+                raise ValueError("Specify two perpendicular signed CAD axes")
+            table.tcp_rotation(np.eye(3), req.axes)
+            axes = list(req.axes)
+            point = None
+        else:
+            point = None
+            axes = None
+
+        start_mono = time.monotonic()
+        deadline = start_mono + req.duration_s
+        hard_deadline = start_mono + max(req.duration_s + 2.0, 2.5)
+        collected: list[dict] = []
+        seen_t = -1.0
+        while True:
+            with self.lock:
+                for mono, row in self.recent:
+                    if mono >= start_mono and row["timestamp_s"] > seen_t:
+                        collected.append(row)
+                        seen_t = row["timestamp_s"]
+            now = time.monotonic()
+            if now >= deadline and len(collected) >= 3:
+                break
+            if now >= hard_deadline:
+                break
+            time.sleep(0.015)
+
+        if len(collected) < 3:
+            raise ValueError(
+                "Mocopi の姿勢データを受信できませんでした。スマホアプリの SEND と UDP ポートを確認してください。"
+            )
+        epochs = {row["stream_epoch"] for row in collected if row["stream_epoch"] is not None}
+        if len(epochs) > 1:
+            raise ValueError("収録中に Mocopi の骨格定義が切り替わりました。静止してから撮り直してください。")
+
+        bone_key = str(self.bone_ids[sample_side])
+        positions = np.asarray(
+            [np.asarray(row["bones"][bone_key], dtype=float)[:3, 3] for row in collected]
+        )
+        median = np.median(positions, axis=0)
+        dists = np.linalg.norm(positions - median, axis=1)
+        medoid_idx = int(np.argmin(dists))
+        spread_mm = float(np.max(dists) * 1000.0)
+        if req.kind == "neutral":
+            for s in self.active_sides:
+                s_pos = np.asarray(
+                    [np.asarray(row["bones"][str(self.bone_ids[s])], dtype=float)[:3, 3] for row in collected]
+                )
+                spread_mm = max(spread_mm, float(np.max(np.linalg.norm(s_pos - np.median(s_pos, axis=0), axis=1)) * 1000.0))
+        medoid_row = collected[medoid_idx]
+
+        with self.lock:
+            existing_epochs = {
+                row["stream_epoch"]
+                for bucket in self.raw_rows.values()
+                for row in bucket
+                if row["stream_epoch"] is not None
+            }
+            if existing_epochs and epochs and not (epochs <= existing_epochs):
+                raise ValueError("Mocopi がリセットされました。校正を最初からやり直してください。")
+            split = req.split
+            target_ts = None
+            for row in collected:
+                ts = float(row["timestamp_s"])
+                if ts <= self.last_ts[split]:
+                    continue
+                fid = int(row["frame_id"])
+                if fid < 0 or fid <= self.last_frame_id[split]:
+                    fid = self.last_frame_id[split] + 1
+                stored = {**row, "timestamp_s": ts, "frame_id": fid}
+                self.raw_rows[split].append(stored)
+                self.last_ts[split] = ts
+                self.last_frame_id[split] = fid
+                if row is medoid_row:
+                    target_ts = ts
+            if target_ts is None:
+                target_ts = self.raw_rows[split][-1]["timestamp_s"]
+            bucket_key = f"{split}_{req.kind}"
+            entry = {
+                "side": "all" if req.kind == "neutral" else sample_side,
+                "index": req.index,
+                "split": split,
+                "kind": req.kind,
+                "timestamp_s": target_ts,
+                "spread_mm": round(spread_mm, 1),
+                "frames": len(collected),
+                **(
+                    {"robot_point_m": point}
+                    if point is not None
+                    else ({"axes": axes, "axis_frame": req.axis_frame} if axes is not None else {})
+                ),
+            }
+            self.samples[bucket_key][("all" if req.kind == "neutral" else sample_side, req.index)] = entry
+        return {"sample": entry, "status": self.status()}
+
+    def _write_raw_split(self, directory: Path, split: str, rows: list[dict]):
+        from telegrip.mocopi.dataset import capture
+
+        directory.mkdir(parents=True, exist_ok=False)
+        with (directory / "mocopi.jsonl").open("w", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row, allow_nan=False) + "\n")
+        meta = {
+            "schema": capture.SCHEMA,
+            "status": "complete",
+            "source": self.evidence,
+            "task": f"stationary-table-{'-'.join(self.active_sides)}-{split}",
+            "head_pose_source": "mocopi",
+            "head_calibration_sha256": None,
+            "camera_frames": 0,
+            "mocopi_frames": len(rows),
+            "mocopi": {
+                "mode_declared": self.world_context["tracking_mode"],
+                "timestamp": "pc_monotonic_udp_receive_plus_offset",
+                "timestamp_offset_s": float(self.cfg["mocopi"].get("timestamp_offset_s", 0.0)),
+                "coordinate_axes": "x_forward_y_left_z_up",
+                "position_unit": "metre",
+                "quaternion_order": "xyzw",
+                "bone_space": "mocopi_global",
+                "reference_id": self.world_context["reference_id"],
+            },
+        }
+        (directory / "session.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+    def finish(self, req: StationaryFinishRequest):
+        from telegrip.mocopi.dataset import gripper_bundle as bundle, table_calibration as table
+        from telegrip.mocopi.dataset.gripper_calibration import MOCOPI_PIVOT_CONTACT_M
+
+        with self.lock:
+            if not self.active:
+                raise ValueError("Calibration session is already closed")
+            fit_pos = [self.samples["fit_position"][k] for k in sorted(self.samples["fit_position"])]
+            val_pos = [self.samples["validation_position"][k] for k in sorted(self.samples["validation_position"])]
+            fit_ori_all = [self.samples["fit_orientation"][k] for k in sorted(self.samples["fit_orientation"])]
+            val_ori_all = [
+                self.samples["validation_orientation"][k] for k in sorted(self.samples["validation_orientation"])
+            ]
+            fit_neutral = [self.samples["fit_neutral"][k] for k in sorted(self.samples["fit_neutral"])]
+            val_neutral = [self.samples["validation_neutral"][k] for k in sorted(self.samples["validation_neutral"])]
+            if self.calibration_mode == "neutral_pose":
+                if not fit_neutral or not val_neutral:
+                    raise ValueError("ニュートラル姿勢（1回目）と確認用（2回目）の両方を記録してください。")
+            else:
+                if len(fit_pos) < 3 or len(val_pos) < 2:
+                    raise ValueError("推定用の基準点を3点以上、検証用の基準点を2点以上記録してください。")
+                for side in self.active_sides:
+                    side_label = "右手" if side == "right" else "左手"
+                    if not any(item["side"] == side for item in fit_ori_all) or not any(
+                        item["side"] == side for item in val_ori_all
+                    ):
+                        raise ValueError(f"{side_label}の推定姿勢と検証姿勢をそれぞれ1つ以上記録してください。")
+            fit_rows = list(self.raw_rows["fit"])
+            val_rows = list(self.raw_rows["validation"])
+            self.attempt += 1
+            attempt_dir = self.root / f"attempt-{self.attempt}"
+
+        max_reg_m = (
+            req.max_registration_mm if req.max_registration_mm is not None else self.body.max_registration_mm
+        ) / 1000.0
+        max_ori_deg = (
+            req.max_orientation_deg if req.max_orientation_deg is not None else self.body.max_orientation_deg
+        )
+        wrist_mm = req.wrist_to_tcp_mm if req.wrist_to_tcp_mm is not None else self.body.wrist_to_tcp_mm
+        wrist_m = (np.asarray(wrist_mm, dtype=float) / 1000.0).tolist()
+
+        attempt_dir.mkdir(parents=True, exist_ok=True)
+        fit_dir = attempt_dir / "raw-fit"
+        val_dir = attempt_dir / "raw-validation"
+        self._write_raw_split(fit_dir, "fit", fit_rows)
+        self._write_raw_split(val_dir, "validation", val_rows)
+
+        def orientation_row(directory: Path, item: dict):
+            key = (
+                "tcp_axes_along_table_xz"
+                if item.get("axis_frame") == "tcp"
+                else "alignment_axes_along_table_xz"
+            )
+            return {"session": str(directory), "timestamp_s": item["timestamp_s"], key: item["axes"]}
+
+        sides_payload = {}
+        contact_limits = []
+        for side in self.active_sides:
+            pinfo = self.pivot_paths.get(side)
+            if pinfo is not None:
+                if pinfo["max_contact_mm"] is not None:
+                    contact_limits.append(pinfo["max_contact_mm"] / 1000.0)
+                offset_spec = {
+                    "pivot_fit": pinfo["fit"],
+                    "pivot_validation": pinfo["validation"],
+                    "pivot_mode": pinfo["pivot_mode"],
+                }
+                sensor_id = pinfo["sensor_id"]
+                mount_id = pinfo["mount_id"]
+            else:
+                offset_spec = {"wrist_to_tcp_in_tcp_m": wrist_m}
+                sensor_id = (
+                    self.body.sensor_id.strip()
+                    if side == self.primary_side
+                    else f"mocopi-{side}-wrist"
+                )
+                mount_id = self.body.mount_id.strip()
+            sides_payload[side] = {
+                "sensor_id": sensor_id,
+                "mount_id": mount_id,
+                "physical_contact_evidence": self.body.physical_contact_evidence.strip(),
+                **offset_spec,
+                **(
+                    {}
+                    if self.calibration_mode == "neutral_pose"
+                    else {
+                        "orientation": {
+                            "fit": [orientation_row(fit_dir, item) for item in fit_ori_all if item["side"] == side],
+                            "validation": [
+                                orientation_row(val_dir, item) for item in val_ori_all if item["side"] == side
+                            ],
+                        }
+                    }
+                ),
+                "encoder_endpoints": {
+                    "motor_calibration": self.motor_paths[side],
+                    "view_mapping": self.view_path,
+                },
+                **(
+                    {"robot_closed_cad_deg": self.body.closed_cad_deg}
+                    if self.body.closed_cad_deg is not None
+                    else {}
+                ),
+                "support": "edge",
+            }
+
+        registration_payload = (
+            {
+                "mode": "neutral_pose",
+                "pose_preset": self.pose_preset,
+                "fit": {"session": str(fit_dir), "timestamp_s": fit_neutral[0]["timestamp_s"]},
+                "validation": {"session": str(val_dir), "timestamp_s": val_neutral[0]["timestamp_s"]},
+            }
+            if self.calibration_mode == "neutral_pose"
+            else {
+                "fit": [
+                    {
+                        "side": item["side"],
+                        "session": str(fit_dir),
+                        "timestamp_s": item["timestamp_s"],
+                        "robot_point_m": item["robot_point_m"],
+                    }
+                    for item in fit_pos
+                ],
+                "validation": [
+                    {
+                        "side": item["side"],
+                        "session": str(val_dir),
+                        "timestamp_s": item["timestamp_s"],
+                        "robot_point_m": item["robot_point_m"],
+                    }
+                    for item in val_pos
+                ],
+            }
+        )
+        recipe = {
+            "method": table.METHOD,
+            "world": self.world_context,
+            "evidence": self.evidence,
+            **(
+                {
+                    "pivot_mode": "mocopi",
+                    "max_contact_m": max(contact_limits) if contact_limits else MOCOPI_PIVOT_CONTACT_M,
+                }
+                if self.pivot_paths
+                else {}
+            ),
+            "max_registration_m": max_reg_m,
+            "max_orientation_deg": max_ori_deg,
+            "observation_session": str(fit_dir),
+            **({} if self.calibration_mode == "neutral_pose" else {"table_marks_base_m": self.body.table_marks_base_m}),
+            "registration": registration_payload,
+            "sides": sides_payload,
+        }
+        recipe_path = attempt_dir / "table-recipe.json"
+        bundle.write_new_json(recipe_path, recipe)
+        cal_path = self.root / "calibration.json"
+        document = bundle.build_calibration(self.cfg, recipe_path, cal_path)
+        self.close()
+        return {
+            "calibration_path": str(cal_path),
+            "motor_calibration_path": self.resolved_motor_path,
+            "motor_calibration_paths": dict(self.resolved_motor_paths),
+            "sides": list(self.active_sides),
+            "calibration": document,
+        }
+
+    def close(self):
+        self.stop_event.set()
+        with self.lock:
+            self.active = False
+        if self.thread.is_alive():
+            self.thread.join(timeout=1.5)
+        with suppress(Exception):
+            self.receiver.close()
+
+
+def _get_stationary(session_id: str) -> _StationaryCalibrationSession:
+    if _stationary_session is None or _stationary_session.id != session_id:
+        raise HTTPException(404, "Unknown stationary calibration session")
+    return _stationary_session
+
+
+@router.post("/stationary-calibration/start")
+def start_stationary_calibration(body: StationaryCalibrationStart):
+    global _stationary_session
+    try:
+        with follower_lock, _lock:
+            _ensure_idle(allow_stationary_replace=True, ignore_offline_jobs=True)
+            previous = _stationary_session
+            _stationary_session = None
+        if previous is not None:
+            previous.close()
+        with follower_lock, _lock:
+            _ensure_idle(ignore_offline_jobs=True)
+            session = _StationaryCalibrationSession(body, _config())
+            _stationary_session = session
+            return session.status()
+    except (ValueError, OSError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get("/stationary-calibration/{id}")
+def stationary_calibration_status(id: str):
+    with _lock:
+        return _get_stationary(id).status()
+
+
+@router.post("/stationary-calibration/{id}/sample")
+def stationary_calibration_sample(id: str, body: StationarySampleRequest):
+    with _lock:
+        session = _get_stationary(id)
+    try:
+        return session.capture_sample(body)
+    except ValueError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/stationary-calibration/{id}/finish")
+def stationary_calibration_finish(id: str, body: StationaryFinishRequest | None = None):
+    global _stationary_session
+    with _lock:
+        session = _get_stationary(id)
+    try:
+        result = session.finish(body or StationaryFinishRequest())
+    except (ValueError, OSError) as exc:
+        raise _api_error(exc) from exc
+    with _lock:
+        if _stationary_session is session:
+            _stationary_session = None
+    return result
+
+
+@router.post("/stationary-calibration/{id}/cancel")
+def stationary_calibration_cancel(id: str):
+    global _stationary_session
+    with _lock:
+        session = _get_stationary(id)
+        if _stationary_session is session:
+            _stationary_session = None
+    session.close()
+    return {"id": id, "active": False}
+
+
 def stop_all():
+    global _stationary_session
+    if _stationary_session is not None:
+        _stationary_session.close()
+        _stationary_session = None
     for item in tuple(_registry.values()):
         if item.worker and item.worker.is_alive():
             with suppress(ValueError):

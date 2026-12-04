@@ -20,6 +20,98 @@ def cad_plot(path, report, parts, *, support="edge"):
     plt = _pyplot()
     side = report["side"]
     contact = np.asarray(report["tcp_to_contact_m"])
+    if support == "vertical":
+        up = np.array([0.0, -1.0, 0.0])
+        inward = np.array([0.0, 0.0, 1.0])
+        base = np.array([inward, np.cross(up, inward), up])
+        panels = (
+            ("Vertical start (full view)", 0, False),
+            ("Zoom on fixed-finger tip", 0, True),
+            ("Tilt +/-12 deg from vertical", 12, False),
+        )
+        fig = plt.figure(figsize=(15, 5.8), layout="constrained")
+        for index, (title, angle, zoom) in enumerate(panels):
+            ax = fig.add_subplot(1, 3, index + 1, projection="3d", computed_zorder=False)
+            tilt = Rotation.from_euler("y", angle, degrees=True).as_matrix() @ base
+            labels = set()
+            for link, group, name, vertices in parts:
+                if group != "visual":
+                    continue
+                points = (vertices - contact) @ tilt.T * 1000
+                if zoom:
+                    tris = points.reshape(-1, 3, 3)
+                    keep = tris.mean(axis=1)[:, 2] < 48
+                    if not np.any(keep):
+                        continue
+                    points = tris[keep].reshape(-1, 3)
+                color, label = (
+                    ("#eea638", "moving finger")
+                    if link.endswith("_8")
+                    else ("#606d83", "wrist camera")
+                    if link.endswith("camera_link")
+                    else ("#86999f", "TPU pad")
+                    if "tpu" in name
+                    else ("#4a986f", "fixed finger / body")
+                )
+                ax.plot_trisurf(
+                    *points.T,
+                    triangles=np.arange(len(points)).reshape(-1, 3),
+                    color=color,
+                    linewidth=0,
+                    alpha=0.58 if zoom else 0.52,
+                    shade=True,
+                    zorder=2,
+                )
+                if label not in labels:
+                    ax.plot([], [], [], color=color, linewidth=5, label=label)
+                    labels.add(label)
+            origin = -tilt @ contact * 1000
+            if not zoom:
+                ax.scatter(*origin, color="black", s=25, zorder=8)
+                ax.text(*origin, "  Fixed TCP", color="black", fontsize=8)
+                ax.quiver(*origin, *(-origin), color="black", linewidth=1, arrow_length_ratio=0.14, zorder=8)
+            ax.scatter(
+                0,
+                0,
+                0,
+                s=150 if zoom else 110,
+                c="#d62728",
+                edgecolors="white",
+                linewidths=1.2,
+                depthshade=False,
+                label="Touch this fixed-finger tip",
+                zorder=10,
+            )
+            ax.text(2, 2, 4, "RED TIP (pivot point)", color="#b02121", fontsize=9, fontweight="bold", zorder=11)
+            span = 45 if zoom else 85
+            extent = np.asarray(
+                [[-span, -span, 0], [span, -span, 0], [span, span, 0], [-span, span, 0]], dtype=float
+            )
+            ax.plot_trisurf(
+                *extent.T, triangles=[[0, 1, 2], [0, 2, 3]], alpha=0.20, shade=False, color="#8a89a3", zorder=1
+            )
+            if zoom:
+                ax.set_xlim(-35, 35)
+                ax.set_ylim(-35, 35)
+                ax.set_zlim(-5, 45)
+                ax.view_init(elev=22, azim=-45 if side == "right" else 45)
+            else:
+                ax.set_xlim(-85, 85)
+                ax.set_ylim(-85, 85)
+                ax.set_zlim(-10, 140)
+                ax.view_init(elev=22, azim=-55 if side == "right" else 55)
+            ax.set(xlabel="Front/Back X (mm)", ylabel="Left/Right Y (mm)", zlabel="Up Z (mm)", title=title)
+            ax.set_box_aspect([1.1, 1.1, 1.2])
+        fig.axes[0].legend(loc="upper left", fontsize=8)
+        offset = np.asarray(report["tcp_to_contact_m"]) * 1000
+        fig.suptitle(
+            f"{side.title()} With Camera · Vertical tabletop pivot guide · "
+            f"TCP -> tip [{offset[0]:.1f}, {offset[1]:.1f}, {offset[2]:.1f}] mm\n"
+            "Stand the gripper vertically on the desk mark with the GREEN fixed finger tip on the dot, then tilt gently"
+        )
+        fig.savefig(path, dpi=160)
+        plt.close(fig)
+        return
     center = report["edge_support"] if support == "edge" else report
     if center is None:
         raise ValueError("Selected table edge is not feasible in the CAD analysis")
@@ -139,22 +231,24 @@ def alignment_plot(path, report, parts):
     plt.close(fig)
 
 
-def _draw_pivot(path, side, offset, anchor, takes, tcp_offset=None):
+def _draw_pivot(path, side, offset, anchor, takes, tcp_offset=None, take_anchors=None):
     from .table_calibration import _point_track
 
     plt = _pyplot()
     fig = plt.figure(figsize=(13, 8), layout="constrained")
     axes = [fig.add_subplot(2, 2, k, projection="3d" if k in (1, 3) else None) for k in range(1, 5)]
+    anchors = take_anchors if take_anchors is not None else (anchor, anchor)
     for index, (pose, info) in enumerate(takes):
         a, b = axes[2 * index : 2 * index + 2]
+        take_anchor = anchors[index]
         stamp = np.asarray(info["timestamps_s"])
         stamp -= stamp[0]
-        raw = (pose[:, :3, 3] - anchor) * 1000
-        corrected = (_point_track(pose, offset) - anchor) * 1000
+        raw = (pose[:, :3, 3] - take_anchor) * 1000
+        corrected = (_point_track(pose, offset) - take_anchor) * 1000
         a.plot(*raw.T, label="Raw wrist", color="#6a7790")
         a.plot(*corrected.T, label="Corrected contact", color="#ce493e")
         if tcp_offset is not None:
-            tcp = (_point_track(pose, tcp_offset) - anchor) * 1000
+            tcp = (_point_track(pose, tcp_offset) - take_anchor) * 1000
             a.plot(*tcp.T, label="Fixed TCP", color="#2e7a56")
         a.scatter(0, 0, 0, c="black", s=18, label="Fitted stationary point")
         a.set(
@@ -178,6 +272,15 @@ def _draw_pivot(path, side, offset, anchor, takes, tcp_offset=None):
     plt.close(fig)
 
 
+def _take_anchors(pivot):
+    anchor = np.asarray(pivot["fixed_point_m"])
+    if pivot.get("pivot_mode") == "mocopi":
+        val_center = pivot.get("validation", {}).get("pivot", {}).get("center_m")
+        if val_center is not None:
+            return (anchor, np.asarray(val_center))
+    return None
+
+
 def preview_plot(path, side, pivot, fit, check, fit_info, check_info):
     _draw_pivot(
         path,
@@ -185,6 +288,7 @@ def preview_plot(path, side, pivot, fit, check, fit_info, check_info):
         pivot["offset_m"],
         np.asarray(pivot["fixed_point_m"]),
         ((fit, fit_info), (check, check_info)),
+        take_anchors=_take_anchors(pivot),
     )
 
 
@@ -198,6 +302,7 @@ def calibration_plots(directory, side, profile, trajectory):
         np.asarray(profile["pivot"]["fixed_point_m"]),
         ((fit, fit_info), (check, check_info)),
         np.asarray(profile["source_from_tcp"])[:3, 3],
+        take_anchors=_take_anchors(profile["pivot"]),
     )
     _save_rerun(directory / f"{side}-pivot.rrd", profile, ((fit, fit_info), (check, check_info)), parts)
 

@@ -14,9 +14,9 @@ import numpy as np
 
 from ..obstacles import load_obstacles
 from . import episode_batch, gripper_bundle as bundle, gripper_pipeline as pipeline, simulation_recording
-from .capture import set_usable_end
+from .capture import CaptureRejectedError, set_usable_end
 from .convert import convert_sessions
-from .gripper_quality import sync_report
+from .gripper_quality import sync_failure_message, sync_report
 from .session import Session, aligned_segments, camera_grid_start, common_stream_end
 
 
@@ -37,12 +37,13 @@ class RecordingSettings:
     side: str | None = None
     park: list[float] | None = None
     obstacles: str | None = None
-    ik_mode: str = "collision-aware"
+    ik_mode: str = "hand-6dof"
     conversion: str = "batch"
     reference_points: list[dict] = field(default_factory=list)
     reference_time_s: float = 40
     preview: bool = True
     raw_only: bool = False
+    pivot_mode: str = "strict"
     fake: bool = False
     resume_dataset: bool = False
     cube_scene: str | None = None
@@ -57,6 +58,8 @@ class RecordingSettings:
             "episode",
         ):
             raise ValueError("Unsupported recording or conversion mode")
+        if self.pivot_mode not in ("strict", "mocopi"):
+            raise ValueError("Unsupported pivot mode")
         if self.ik_mode not in (*pipeline.IK_MODES, pipeline.COLLISION_IK):
             raise ValueError("Unsupported IK mode")
         if not self.task.strip() or not self.reference_id.strip():
@@ -102,21 +105,31 @@ class RecordingSettings:
             ):
                 raise ValueError("A single-arm episode requires eight idle-arm CAD angles")
             if not self.fake or self.reference_points:
-                marks = np.asarray([p["robot_point_m"] for p in self.reference_points], dtype=float)
-                if (
-                    marks.ndim != 2
-                    or marks.shape[0] < 3
-                    or marks.shape[1] != 3
-                    or not np.isfinite(marks).all()
-                ):
-                    raise ValueError("Enter three measured robot-base marks")
-                if np.linalg.matrix_rank(marks - marks.mean(axis=0), tol=1e-4) < 2:
-                    raise ValueError("Reference marks must be noncollinear")
-                if any(
-                    p["side"] not in (("left", "right") if self.side is None else (self.side,))
-                    for p in self.reference_points
-                ):
-                    raise ValueError("Reference marks must use an active arm")
+                allow_empty_neutral = False
+                if not self.reference_points and self.calibration and Path(self.calibration).is_file():
+                    try:
+                        cal_doc = json.loads(Path(self.calibration).read_text(encoding="utf-8"))
+                        allow_empty_neutral = (
+                            cal_doc.get("registration", {}).get("mode") == "neutral_pose"
+                        )
+                    except (OSError, ValueError):
+                        allow_empty_neutral = False
+                if not allow_empty_neutral:
+                    marks = np.asarray([p["robot_point_m"] for p in self.reference_points], dtype=float)
+                    if (
+                        marks.ndim != 2
+                        or marks.shape[0] < 3
+                        or marks.shape[1] != 3
+                        or not np.isfinite(marks).all()
+                    ):
+                        raise ValueError("Enter three measured robot-base marks")
+                    if np.linalg.matrix_rank(marks - marks.mean(axis=0), tol=1e-4) < 2:
+                        raise ValueError("Reference marks must be noncollinear")
+                    if any(
+                        p["side"] not in (("left", "right") if self.side is None else (self.side,))
+                        for p in self.reference_points
+                    ):
+                        raise ValueError("Reference marks must use an active arm")
 
 
 class EpisodeRecorder:
@@ -141,6 +154,7 @@ class EpisodeRecorder:
         self.phase_limit = None
         self.capture_origin = None
         self.task_start = None
+        self.task_end_s = None
         self.reference_deadline = None
         self.mark_rows = []
         self.preview_state = {}
@@ -161,10 +175,19 @@ class EpisodeRecorder:
             if self.calibration["evidence"] != ("fake" if settings.fake else "real"):
                 raise ValueError("Calibration evidence differs from the recording source")
         self.calibration_id = self.calibration["calibration_id"] if self.calibration else None
+        # Body-anchored recordings can interpolate brief Mocopi UDP gaps independently of cameras/encoders.
+        registration = self.calibration.get("registration", {}) if self.calibration else {}
+        self.mocopi_gap_s = 0.15 if registration.get("mode") == "neutral_pose" else None
         if self.index.exists():
             self.doc = json.loads(self.index.read_text())
             if (
-                {"raw_only": False, "trim_end_s": 0, "cube_scene": None, **self.doc["settings"]}
+                {
+                    "raw_only": False,
+                    "trim_end_s": 0,
+                    "cube_scene": None,
+                    "pivot_mode": "strict",
+                    **self.doc["settings"],
+                }
                 != asdict(settings)
                 or self.doc["dataset_root"] != str(self.dataset_root)
                 or self.doc.get("calibration_id") != self.calibration_id
@@ -264,7 +287,7 @@ class EpisodeRecorder:
                 "settings": self.doc["settings"],
                 "error": self.doc["error"],
                 "dataset": self.doc["dataset"],
-                "episodes": [dict(row) for row in rows],
+                "episodes": [{**row, "can_retry_ik": self._can_retry_ik(row)} for row in rows],
                 "disk_free_bytes": shutil.disk_usage(self.directory).free,
                 "preview": self.preview_state,
                 "device_status": self.sources.stats() if self.sources else {},
@@ -272,16 +295,31 @@ class EpisodeRecorder:
                 "calibration_id": self.calibration_id,
             }
 
-    def start(self, *, export_only=False):
+    def _can_retry_ik(self, row):
+        return bool(
+            self.calibration
+            and row["status"] == "rejected"
+            and (row.get("quality") or {}).get("passes")
+            and row.get("reference")
+            and (row.get("metrics") or {}).get("blocking_frames")
+        )
+
+    def start(self, *, export_only=False, retry_ik=False):
         with self.lock:
             if self.worker and self.worker.is_alive():
                 raise ValueError("Recording is already active")
-            if export_only and (self.settings.raw_only or not self.status()["saved_episodes"]):
-                raise ValueError("There are no accepted episodes to export")
+            if export_only and (
+                self.settings.raw_only
+                or not any(
+                    row["status"] in ("accepted", "converted") or (retry_ik and self._can_retry_ik(row))
+                    for row in self.doc["episodes"]
+                )
+            ):
+                raise ValueError("There are no eligible episodes to export")
             self.command = None
             self.doc["error"] = None
             self._phase("preparing")
-            self.worker = threading.Thread(target=self._run, args=(export_only,), daemon=True)
+            self.worker = threading.Thread(target=self._run, args=(export_only, retry_ik), daemon=True)
             self.worker.start()
 
     def control(self, action):
@@ -328,10 +366,16 @@ class EpisodeRecorder:
                 if len(self.mark_rows) == len(self.settings.reference_points):
                     self.task_start = now - self.capture_origin + self.settings.task_start_buffer_s
             else:
-                if action == "next" and phase == "recording" and self.task_start is None:
-                    raise ValueError("Confirm the World reference marks before ending the task")
                 if self.command == "stop":
                     raise ValueError("Stop is already pending")
+                if action == "next" and phase == "recording":
+                    if self.task_start is None:
+                        raise ValueError("Confirm the World reference marks before ending the task")
+                    if self.task_end_s is None:
+                        self.task_end_s = min(
+                            time.monotonic() - self.capture_origin,
+                            self.task_start + self.settings.episode_time_s,
+                        )
                 self.command = action
                 if phase == "recording":
                     self.capture_stop.set()
@@ -388,7 +432,7 @@ class EpisodeRecorder:
 
     def _capture(self, source, raw):
         self.capture_stop.clear()
-        self.capture_origin = self.task_start = self.reference_deadline = None
+        self.capture_origin = self.task_start = self.task_end_s = self.reference_deadline = None
         self.mark_rows = []
         stopped = threading.Event()
 
@@ -432,7 +476,7 @@ class EpisodeRecorder:
             if self.reference_deadline is not None and time.monotonic() >= self.reference_deadline:
                 raise ValueError("Reference check timed out. Repeat the marks on the next take.")
             raise ValueError("Episode ended before all World reference marks were recorded")
-        if settings.trim_end_s:
+        if settings.trim_end_s and self.task_end_s is None:
             archived_end_s = float(session.camera_times[-1])
             cutoff = archived_end_s - settings.trim_end_s
             if cutoff - max(float(session.camera_times[0]), self.task_start) < 2 / settings.fps:
@@ -443,16 +487,22 @@ class EpisodeRecorder:
         start = camera_grid_start(session.camera_times, self.task_start)
         # Fit the grid to the common end of all streams; interpolation still rejects interior gaps.
         end = common_stream_end(session, 0.06)
+        if self.task_end_s is not None:
+            end = min(end, self.task_end_s)
         if end - start < 2 / settings.fps:
             raise ValueError("Episode has fewer than three target timestamps")
         row.update(start_s=start, end_s=end, duration_s=end - start, frame_count=len(session.camera))
         if self.calibration:
+            neutral_ref = (
+                self.calibration.get("registration", {}).get("mode") == "neutral_pose"
+                and not settings.reference_points
+            )
             reference = Path(row["raw"]).parent / "reference.json"
             bundle.write_new_json(
                 reference,
                 {
                     "mocopi_sha256": bundle.digest(session.root / "mocopi.jsonl"),
-                    "point_kind": "contact",
+                    "point_kind": "neutral_pose" if neutral_ref else "contact",
                     "points": self.mark_rows,
                 },
             )
@@ -460,18 +510,23 @@ class EpisodeRecorder:
             row["reference_quality"] = pipeline._verify_reference(
                 session, self.calibration, reference, self.config
             )
-        quality = sync_report(session, settings.fps, start, end, max_gap_s=0.06)
+        quality = sync_report(
+            session, settings.fps, start, end, max_gap_s=0.06, mocopi_gap_s=self.mocopi_gap_s
+        )
         row["quality"] = quality
         if not quality["passes"]:
-            raise ValueError("Synchronization failed. Inspect camera cadence, pose gaps and encoder latency.")
+            raise ValueError(sync_failure_message(quality))
         if not self.calibration:
             segments, _ = aligned_segments(session, settings.fps, 0.06, start_s=start, end_s=end)
             if len([segment for segment in segments if len(segment) >= 2]) != 1:
                 raise ValueError("Mocopi capture did not form one contiguous episode")
 
-    def _make_plan(self, row, *, compare=False, destination=None, mode=None):
+    def _make_plan(self, row, *, compare=False, destination=None, mode=None, calibration_path=None):
         s = self.settings
         mode = mode or s.ik_mode
+        if mode == "default" and not compare:
+            # Older managed sessions used "default" even though that solver omits wrist orientation.
+            mode = "hand-6dof"
         root = Path(row["raw"]).parent
         path = destination or root / ("comparison" if compare else "plan")
         if path.exists():
@@ -480,7 +535,7 @@ class EpisodeRecorder:
         report = pipeline.run(
             self.config,
             row["raw"],
-            s.calibration,
+            s.calibration if calibration_path is None else calibration_path,
             path,
             fps=s.fps,
             gap=0.06,
@@ -492,20 +547,27 @@ class EpisodeRecorder:
             side=s.side,
             park=s.park,
             compare=compare,
+            mocopi_gap_s=self.mocopi_gap_s,
         )
         if compare:
             return {"metrics": report, "path": str(path)}
         row["metrics"] = report[mode]
-        if row["metrics"]["blocking_frames"]:
-            raise ValueError("Final IK validation found infeasible or colliding frames")
-        row["plan"] = str(path / f"{mode}.plan.json")
+        plan_path = str(path / f"{mode}.plan.json")
+        if blocked := row["metrics"]["blocking_frames"]:
+            row["diagnostic_plan"] = plan_path
+            raise ValueError(f"Final IK validation failed in {blocked} frames")
+        row["plan"] = plan_path
         return row
 
-    def _export(self):
+    def _export(self, *, retry_ik=False):
         if self.settings.raw_only:
             return
         self._phase("converting")
-        rows = [row for row in self.doc["episodes"] if row["status"] == "accepted"]
+        rows = [
+            row
+            for row in self.doc["episodes"]
+            if row["status"] == "accepted" or (retry_ik and self._can_retry_ik(row))
+        ]
         if not rows:
             return
         is_simulation = self.settings.mode == "mujoco"
@@ -529,11 +591,13 @@ class EpisodeRecorder:
             for row in rows:
                 if self.command == "stop":
                     return
-                if "plan" not in row:
+                if row["status"] == "rejected" or "plan" not in row:
                     try:
                         self._make_plan(row)
                     except ValueError as exc:
                         row.update(status="rejected", reason=str(exc))
+                    else:
+                        row.update(status="accepted", reason=None)
                     finally:
                         self._save()
             rows = [row for row in rows if row["status"] == "accepted"]
@@ -583,7 +647,7 @@ class EpisodeRecorder:
         self.doc["dataset"] = result
         self._save()
 
-    def _run(self, export_only):
+    def _run(self, export_only, retry_ik=False):
         source = None
         try:
             if not export_only:
@@ -614,26 +678,36 @@ class EpisodeRecorder:
                         }
                         self.doc["episodes"].append(row)
                         self._save()
+                        rejection = None
                         try:
                             self._capture(source, raw)
                         except (ValueError, RuntimeError, OSError) as exc:
-                            if self.command not in ("stop", "rerecord", "pause"):
+                            if isinstance(exc, CaptureRejectedError) or isinstance(
+                                exc.__cause__, CaptureRejectedError
+                            ):
+                                rejection = str(exc)
+                            elif self.command not in ("stop", "rerecord", "pause"):
                                 row.update(status="failed", reason=str(exc))
                                 raise
-                        if self.command in ("stop", "rerecord", "pause"):
+                        with self.lock:
+                            command = self.command
+                            if command == "next":
+                                self.command = None
+                            if command not in ("stop", "rerecord", "pause"):
+                                row["status"] = "validating"
+                                self._phase("validating")
+                        if command in ("stop", "rerecord", "pause"):
                             row.update(
                                 status="rejected",
                                 reason={
                                     "stop": "Stopped",
                                     "rerecord": "Re-record requested",
                                     "pause": "Paused; incomplete take retained",
-                                }[self.command],
+                                }[command],
                             )
+                        elif rejection is not None:
+                            row.update(status="rejected", reason=rejection)
                         else:
-                            if self.command == "next":
-                                self.command = None
-                            row["status"] = "validating"
-                            self._phase("validating")
                             try:
                                 self._validate(row)
                                 if self.settings.conversion == "episode" and self.calibration:
@@ -647,9 +721,10 @@ class EpisodeRecorder:
                             break
                         if self.command == "pause":
                             self._pause(source)
+                            if self.command == "stop":
+                                break
                         if self.command == "rerecord":
                             self.command = None
-                            continue
                         if (
                             self.settings.conversion == "episode"
                             and self.calibration
@@ -657,9 +732,12 @@ class EpisodeRecorder:
                         ):
                             self._export()
                         if self.status()["saved_episodes"] < self.settings.num_episodes:
-                            self._wait("resetting", self.settings.reset_time_s, source)
+                            if self.settings.reset_time_s > 0:
+                                self._wait("resetting", self.settings.reset_time_s, source)
+                            elif not self.settings.raw_only and self.settings.countdown_s > 0:
+                                self._wait("countdown", self.settings.countdown_s, source)
             if export_only:
-                self._export()
+                self._export(retry_ik=retry_ik)
             self._phase(
                 "completed"
                 if self.command != "stop"

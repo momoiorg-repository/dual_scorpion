@@ -13,6 +13,7 @@ from telegrip.mocopi.dataset.gripper_calibration import (
     interpolate_pose,
     interval,
     map_gripper,
+    nominal_gripper_inverted,
 )
 from telegrip.mocopi.dataset.session import Session
 from telegrip.mocopi.full_mujoco import FullMujocoSimulation
@@ -94,8 +95,79 @@ def test_gripper_counts_to_signed_joint_angle():
         "safe_robot_joint_deg": [-45, 0],
     }
     assert map_gripper(mapping, 2000) == pytest.approx((25, -22.5))
+    assert map_gripper(mapping, 2500, invert=True) == (0, -45)
+    assert map_gripper(mapping, 1500, invert=True) == (50, 0)
     with pytest.raises(ValueError, match="outside"):
-        map_gripper(mapping, 100)
+        map_gripper(mapping, 100, invert=True)
+
+
+@pytest.mark.parametrize(
+    ("closed", "opened", "observed", "invert"), [(1543, 3032, 1688, False), (2591, 1159, 2463, True)]
+)
+def test_gripper_working_closure_preserves_the_calibrated_open_limit(closed, opened, observed, invert):
+    mapping = {
+        "angle_source": "nominal_cad",
+        "human_count_to_angle_deg": [[closed, 0], [opened, 45]],
+        "angle_to_robot_joint_deg": [[0, -45 if invert else 0], [45, 0 if invert else -45]],
+        "safe_robot_joint_deg": [-45, 0],
+        "working_closed_count": observed,
+    }
+    assert map_gripper(mapping, observed, invert=invert) == (0, 0)
+    assert map_gripper(mapping, closed, invert=invert) == (0, 0)
+    assert map_gripper(mapping, (observed + opened) / 2, invert=invert) == pytest.approx((22.5, -22.5))
+    assert map_gripper(mapping, opened, invert=invert) == (45, -45)
+    with pytest.raises(ValueError, match="outside the measured range"):
+        map_gripper(mapping, 4096, invert=invert)
+
+
+def test_gripper_direction_from_device_settings_is_used_in_conversion(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+
+    from telegrip.mocopi.dataset import gripper_capture
+
+    class Encoder:
+        calibration_sha256 = "fake"
+
+        def __init__(self, *_):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(gripper_capture, "GripperEncoder", Encoder)
+    mapping = {
+        "angle_source": "nominal_cad",
+        "human_calibration_sha256": "fake",
+        "human_count_to_angle_deg": [[1000, 0], [2000, 45]],
+        "angle_to_robot_joint_deg": [[0, -45], [45, 0]],
+        "safe_robot_joint_deg": [-45, 0],
+    }
+    assert nominal_gripper_inverted(mapping)
+    assert not nominal_gripper_inverted({**mapping, "angle_source": "measured"})
+    base = pose()
+    wrists = {"right": base, "left": base}
+    session = _raw_session(tmp_path / "raw", [wrists] * 4, wrists, active=("right",))
+    calibration = {
+        "world": bundle.world_context(session),
+        "evidence": "fake",
+        "sides": {"right": {"sensor_id": "right", "mount_id": "fixture", "gripper": mapping}},
+    }
+    config = load_config(ROOT / "config/mocopi/tracking.yaml")
+    device = {"port": "/dev/fake", "sensor_id": "right", "mount_id": "fixture", "motor_calibration": "motor"}
+    for override, expected_deg in ((None, -4.5), (False, -40.5)):
+        with ExitStack() as resources:
+            sources = gripper_capture.open_gripper_sources(
+                {"right": {**device, "invert": override}},
+                tmp_path / "devices.json",
+                resources,
+                calibration=calibration,
+            )
+            session.meta["accessories"]["gripper_right"].update(sources["gripper_right"][2])
+        samples = list(
+            pipeline.synchronize(session, calibration, config, fps=30, gap=0.06, active=("right",))
+        )
+        assert samples[0]["grippers"]["right"]["physical_deg"] == pytest.approx(4.5)
+        assert samples[0]["grippers"]["right"]["joint_deg"] == pytest.approx(expected_deg)
 
 
 def test_reset_epoch_is_rejected_even_when_frame_ids_increase():
@@ -163,6 +235,30 @@ def _raw_session(root, target, offsets, *, active=("left", "right")):
         (root / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     (root / "session.json").write_text(json.dumps(meta))
     return Session(root)
+
+
+def test_mocopi_gap_allowance_does_not_relax_encoder_synchronization(tmp_path):
+    from telegrip.mocopi.dataset.gripper_quality import sync_failure_message, sync_report
+
+    base = pose()
+    wrists = {"right": base, "left": base}
+    session = _raw_session(tmp_path / "raw", [wrists] * 10, wrists, active=("right",))
+    indices = [0, 1, 2, 5, 6, 7, 8, 9]
+    session.motion_times = session.motion_times[indices]
+    session.motion = [session.motion[index] for index in indices]
+    strict = sync_report(session, 30)
+    assert not strict["pose"]["mocopi"]["passes"]
+    assert "mocopi" in sync_failure_message(strict)
+    assert sync_report(session, 30, mocopi_gap_s=0.15)["passes"]
+
+    path = session.root / "gripper_right.jsonl"
+    lines = path.read_text().splitlines()
+    path.write_text("".join(lines[index] + "\n" for index in indices))
+    session.meta["accessories"]["gripper_right"]["frames"] = len(indices)
+    allowed = sync_report(session, 30, mocopi_gap_s=0.15)
+    assert allowed["pose"]["mocopi"]["passes"]
+    assert not allowed["encoder"]["gripper_right"]["passes"]
+    assert "gripper_right" in sync_failure_message(allowed)
 
 
 def _synthetic_recipe(tmp_path, config, demo, offset):

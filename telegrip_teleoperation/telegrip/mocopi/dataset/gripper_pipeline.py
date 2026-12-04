@@ -15,7 +15,7 @@ from ..obstacles import load_obstacles
 from ..posture import ArmPostureRetarget
 from . import gripper_bundle as bundle
 from .contact_ik import CollisionDistance, ContactIK, contact_details, swept_contact
-from .gripper_calibration import BONES, SIDES, errors, interval, map_gripper
+from .gripper_calibration import BONES, SIDES, errors, interval, map_gripper, nominal_gripper_inverted
 from .replay import _align_initial_targets
 from .session import (
     POSE_BONES,
@@ -68,6 +68,11 @@ def _verify_reference(session, calibration, path, config):
     check = json.loads(Path(path).read_text())
     if check["mocopi_sha256"] != bundle.digest(session.root / "mocopi.jsonl"):
         raise ValueError("Reference check belongs to a different capture")
+    if (
+        calibration.get("registration", {}).get("mode") == "neutral_pose"
+        and check.get("point_kind") == "neutral_pose"
+    ):
+        return {"mode": "neutral_pose", "samples": 0, "rmse": 0.0, "median": 0.0, "p95": 0.0, "max": 0.0}
     if calibration.get("method") == "with_camera_table" and check.get("point_kind") != "contact":
         raise ValueError("Table calibration reference must declare point_kind: contact")
     expected, residual = [], []
@@ -101,9 +106,12 @@ def _camera_at(root, rows, stamps, when, gap):
     return {"file": rows[index]["file"], "time_s": float(stamp), "index": index}
 
 
-def synchronize(session, calibration, config, *, fps, gap, start=None, end=None, active=SIDES):
-    if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(gap) or gap <= 0:
-        raise ValueError("FPS must be 1..120 and the synchronization tolerance must be positive")
+def synchronize(
+    session, calibration, config, *, fps, gap, start=None, end=None, active=SIDES, mocopi_gap_s=None
+):
+    gaps = [gap] if mocopi_gap_s is None else [gap, mocopi_gap_s]
+    if not isinstance(fps, int) or not 0 < fps <= 120 or not np.isfinite(gaps).all() or min(gaps) <= 0:
+        raise ValueError("FPS must be 1..120 and synchronization tolerances must be positive")
     if not session.meta.get("gripper_recorded") or "accessories" not in session.meta:
         raise ValueError("This recording has no HumanGripper encoder streams")
     if (
@@ -121,7 +129,12 @@ def synchronize(session, calibration, config, *, fps, gap, start=None, end=None,
             raise ValueError(f"{side} sensor or mount changed")
         if meta["calibration_sha256"] != profile["gripper"]["human_calibration_sha256"]:
             raise ValueError(f"{side} encoder motor calibration changed")
-        grippers[side] = _stream(session, name)
+        mapping = profile["gripper"]
+        invert = meta.get("invert", "working_closed_count" in mapping and nominal_gripper_inverted(mapping))
+        if type(invert) is not bool:
+            raise ValueError(f"{side} recording must declare gripper inversion as true or false")
+        rows, stamps = _stream(session, name)
+        grippers[side] = rows, stamps, invert
     cameras = camera_streams(session)
     start = float(session.camera_times[0] if start is None else start)
     end = common_stream_end(session, gap) if end is None else float(end)
@@ -137,19 +150,21 @@ def synchronize(session, calibration, config, *, fps, gap, start=None, end=None,
     for index in range(steps):
         stamp = start + index / fps
         try:
-            bones, motion = bundle.world_bones_at(session, stamp, gap, [str(bone) for _, bone in POSE_BONES])
+            bones, motion = bundle.world_bones_at(
+                session, stamp, gap, [str(bone) for _, bone in POSE_BONES], mocopi_gap_s=mocopi_gap_s
+            )
             bundle.check_pose_step(previous, bones, config["tracking"])
             measured = {}
-            for side, (rows, stamps) in grippers.items():
+            for side, (rows, stamps, invert) in grippers.items():
                 a, b, alpha = interval(stamps, stamp, gap)
                 if max(rows[k].get("read_duration_s", 0) for k in (a, b)) > gap:
                     raise ValueError(f"{side} encoder read latency exceeds synchronization tolerance")
                 # Reject invalid endpoints before interpolation so a transient cannot be hidden.
                 calibration_map = calibration["sides"][side]["gripper"]
                 for k in (a, b):
-                    map_gripper(calibration_map, rows[k]["count"])
+                    map_gripper(calibration_map, rows[k]["count"], invert=invert)
                 count = (1 - alpha) * rows[a]["count"] + alpha * rows[b]["count"]
-                physical, angle = map_gripper(calibration_map, count)
+                physical, angle = map_gripper(calibration_map, count, invert=invert)
                 measured[side] = {
                     "count": count,
                     "physical_deg": physical,
@@ -231,10 +246,13 @@ def make_plan(
         else None
     )
     previous = None
+    anchor = None
     try:
         for sample in samples:
             bones = sample["bones"]
-            target = {**bundle.absolute_targets(bones, calibration), **parked_targets}
+            if sample["index"] == 0:
+                anchor = bundle.neutral_anchor(calibration, bones)
+            target = {**bundle.absolute_targets(bones, calibration, anchor=anchor), **parked_targets}
             begin = time.perf_counter()
             if sample["index"] == 0:
                 for arm in sim.arms.values():
@@ -249,11 +267,16 @@ def make_plan(
                     for side in active:
                         shoulder, elbow = LANDMARKS[side]
                         arm = sim.arms[side]
+                        world_rot = (
+                            anchor[side][0][:3, :3]
+                            if anchor is not None and side in anchor
+                            else np.asarray(calibration["robot_from_world"])[:3, :3]
+                        )
                         posture_maps[side] = ArmPostureRetarget(
                             bones[shoulder],
                             bones[elbow],
                             arm.solver.arm_state(arm.last_valid_target),
-                            np.asarray(calibration["robot_from_world"])[:3, :3],
+                            world_rot,
                             gain=config["retarget"]["arm_posture_gain"],
                         )
             posture = {
@@ -520,6 +543,11 @@ def append_episode(dataset, session, plan):
 
 def episode_manifest(session, plan, repo_id, calibration):
     _, cameras, recorded_sides = dataset_features(session, plan)
+    working_closed_counts = {
+        side: calibration["sides"][side]["gripper"]["working_closed_count"]
+        for side in recorded_sides
+        if "working_closed_count" in calibration["sides"][side]["gripper"]
+    }
     return {
         "schema": DATASET_SCHEMA,
         "repo_id": repo_id,
@@ -538,6 +566,7 @@ def episode_manifest(session, plan, repo_id, calibration):
             side: calibration["sides"][side]["gripper"].get("angle_source", "measured")
             for side in recorded_sides
         },
+        **({"gripper_working_closed_counts": working_closed_counts} if working_closed_counts else {}),
         "active_sides": recorded_sides,
         "world": calibration["world"],
         "contact_dynamics_verified": False,
@@ -588,6 +617,7 @@ def run(
     park=None,
     strict_sync=None,
     phases_path=None,
+    mocopi_gap_s=None,
 ):
     session = Session(raw)
     calibration = bundle.load_calibration(calibration_path, config)
@@ -610,16 +640,24 @@ def run(
     if output is not None and Path(output).exists():
         raise FileExistsError(f"Dataset output already exists: {output}")
     directory.mkdir(parents=True, exist_ok=False)
-    from .gripper_quality import sync_report
+    from .gripper_quality import sync_failure_message, sync_report
 
-    quality = sync_report(session, fps, start, end, max_gap_s=gap)
+    quality = sync_report(session, fps, start, end, max_gap_s=gap, mocopi_gap_s=mocopi_gap_s)
     bundle.write_new_json(directory / "sync.json", quality)
     if (fps == 30 if strict_sync is None else strict_sync) and not quality["passes"]:
-        raise ValueError(
-            "Synchronization quality failed. Inspect sync.json and reacquire or lower the dataset FPS."
-        )
+        raise ValueError(sync_failure_message(quality))
     samples = list(
-        synchronize(session, calibration, config, fps=fps, gap=gap, start=start, end=end, active=active)
+        synchronize(
+            session,
+            calibration,
+            config,
+            fps=fps,
+            gap=gap,
+            start=start,
+            end=end,
+            active=active,
+            mocopi_gap_s=mocopi_gap_s,
+        )
     )
     scene = load_obstacles(obstacles) if isinstance(obstacles, (str, Path)) else obstacles
     phases = None

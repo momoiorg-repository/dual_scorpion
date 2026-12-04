@@ -8,6 +8,31 @@ from ..geometry import pose, validate_pose
 SCHEMA = "dual_scorpion.human_gripper.calibration.v1"
 SIDES = ("left", "right")
 BONES = {"left": "14", "right": "18"}
+CHEST_BONE = "7"
+MIN_SECOND_AXIS_DEG = 4
+MIN_PIVOT_INLIER_FRACTION = 0.7
+TABLE_PIVOT_CONTACT_M = 0.005
+MIN_PIVOT_FIT_SAMPLES = 12
+MAX_PIVOT_CONDITION = 40
+MOCOPI_PIVOT_CONTACT_M = 0.050
+MOCOPI_PIVOT_VALIDATION_P95_M = 0.085
+MOCOPI_PIVOT_REPEATABILITY_M = 0.085
+MOCOPI_MIN_SECOND_AXIS_DEG = 3.0
+MOCOPI_PIVOT_RIDGE = 0.010
+MOCOPI_PIVOT_HUBER_M = 0.025
+
+
+class PivotConsensusError(ValueError):
+    """Keep the reason for a failed stationary-point fit available to the operator."""
+
+    def __init__(self, diagnostics):
+        self.diagnostics = diagnostics
+        super().__init__(
+            f"No well-conditioned stationary pivot consensus. "
+            f"{diagnostics['fit_inliers']}/{diagnostics['fit_samples']} fit frames within "
+            f"{diagnostics['inlier_threshold_m'] * 1000:g} mm; {diagnostics['required_fit_inliers']} required. "
+            "Check whether the contact point stayed fixed and whether the motion covered two axes."
+        )
 
 
 def errors(values):
@@ -73,16 +98,9 @@ def _pivot_metrics(samples, offset, anchor=None):
     }
 
 
-def fit_pivot(
-    fit, validation, *, inlier_m=0.01, max_condition=40, max_validation_p95_m=0.015, cad_offset=None
-):
-    """Deterministic consensus fit, then test on a separate sweep at the same stationary fixture."""
-    fit, validation = transforms(fit, 12), transforms(validation, 8)
-    thresholds = np.array([inlier_m, max_condition, max_validation_p95_m])
-    if not np.isfinite(thresholds).all() or np.any(thresholds <= 0):
-        raise ValueError("Pivot thresholds must be positive and finite")
+def _pivot_consensus(fit, inlier_m, max_condition, trials):
     rng = np.random.default_rng(0)
-    candidates = [fit] + [fit[rng.choice(len(fit), 6, replace=False)] for _ in range(128)]
+    candidates = [fit] + [fit[rng.choice(len(fit), 6, replace=False)] for _ in range(trials)]
     best = None
     for candidate in candidates:
         try:
@@ -94,30 +112,160 @@ def fit_pivot(
         score = (int(keep.sum()), -float(np.median(residual)))
         if best is None or score > best[0]:
             best = score, keep
-    if best is None or best[0][0] < max(12, int(np.ceil(0.7 * len(fit)))):
-        raise ValueError(
-            "No well-conditioned stationary pivot consensus. Add multi-axis motion and check fixture/reset."
+    return best[1] if best is not None else None
+
+
+def compensate_spine(poses, spine_positions):
+    """Remove torso/chest translation sway interpolated from head motion in Mocopi."""
+    compensated = np.asarray(poses, dtype=float).copy()
+    if spine_positions is None or len(spine_positions) != len(compensated):
+        return compensated
+    spine = np.asarray(spine_positions, dtype=float)
+    if spine.ndim == 3 and spine.shape[1:] == (4, 4):
+        spine = spine[:, :3, 3]
+    if spine.ndim != 2 or spine.shape[1] != 3 or not np.isfinite(spine).all():
+        return compensated
+    compensated[:, :3, 3] -= spine - spine.mean(axis=0)
+    return compensated
+
+
+def _pivot_huber_ridge(samples, *, ridge, huber_m, iters=15):
+    design = _pivot_design(samples)
+    rhs = -samples[:, :3, 3].ravel()
+    weights = np.ones(len(samples), dtype=float)
+    reg = np.diag([float(ridge), float(ridge), float(ridge), 0.0, 0.0, 0.0])
+    answer = np.zeros(6, dtype=float)
+    huber = float(huber_m)
+    for _ in range(iters):
+        w_rep = np.repeat(weights, 3)
+        aw = design * w_rep[:, None]
+        hess = aw.T @ design + reg * float(weights.sum())
+        answer = np.linalg.solve(hess, aw.T @ rhs)
+        res = np.linalg.norm(_tip(samples, answer[:3]) - answer[3:], axis=1)
+        weights = np.where(res <= huber, 1.0, huber / np.maximum(res, 1e-12))
+    _, singular, _ = np.linalg.svd(design, full_matrices=False)
+    rank = int(np.sum(singular > 1e-10 * singular[0])) if singular[0] > 0 else 0
+    condition = float(singular[0] / singular[-1]) if singular[-1] > 1e-12 else 1e12
+    res = np.linalg.norm(_tip(samples, answer[:3]) - answer[3:], axis=1)
+    return (
+        answer,
+        {
+            "rank": rank,
+            "singular_values": singular.tolist(),
+            "condition": condition,
+            "solver": "huber_ridge",
+            "ridge": float(ridge),
+            "huber_m": huber,
+        },
+        res,
+    )
+
+
+def live_pivot_metrics(poses, *, spine=None, inlier_m=TABLE_PIVOT_CONTACT_M, ridge=0.0, huber_m=None):
+    """Estimate coverage and within-take agreement from a subsample for the live guide."""
+    work = compensate_spine(poses, spine) if spine is not None else np.asarray(poses, dtype=float)
+    spread = np.rad2deg(_rotation_span(work))
+    if len(work) < MIN_PIVOT_FIT_SAMPLES:
+        keep = None
+    elif ridge > 0 or huber_m is not None:
+        _, _, res = _pivot_huber_ridge(
+            work,
+            ridge=ridge if ridge > 0 else MOCOPI_PIVOT_RIDGE,
+            huber_m=huber_m if huber_m is not None else MOCOPI_PIVOT_HUBER_M,
+            iters=10,
         )
-    accepted = fit[best[1]]
-    estimate, design = _pivot_linear(accepted, max_condition)
-    offset, anchor = estimate[:3], estimate[3:]
-    validation_offset, validation_design = _pivot_linear(validation, max_condition)
-    span = _rotation_span(accepted)
+        keep = res <= inlier_m
+    else:
+        keep = _pivot_consensus(work, inlier_m, MAX_PIVOT_CONDITION, 24)
+    return {
+        "first_axis_deg": float(spread[0]),
+        "second_axis_deg": float(spread[1]),
+        "inlier_percent": float(100 * keep.mean()) if keep is not None else None,
+    }
+
+
+def fit_pivot(
+    fit,
+    validation,
+    *,
+    inlier_m=0.01,
+    max_condition=MAX_PIVOT_CONDITION,
+    max_validation_p95_m=0.015,
+    cad_offset=None,
+    ridge=0.0,
+    huber_m=None,
+    min_second_axis_deg=MIN_SECOND_AXIS_DEG,
+    max_repeatability_m=None,
+    validate_dispersion_only=False,
+):
+    """Deterministic consensus fit, then test on a separate sweep at the same stationary fixture."""
+    fit, validation = transforms(fit, MIN_PIVOT_FIT_SAMPLES), transforms(validation, 8)
+    repeatability_limit = max_validation_p95_m if max_repeatability_m is None else max_repeatability_m
+    thresholds = np.array(
+        [inlier_m, max_condition, max_validation_p95_m, min_second_axis_deg, repeatability_limit]
+    )
+    if not np.isfinite(thresholds).all() or np.any(thresholds <= 0):
+        raise ValueError("Pivot thresholds must be positive and finite")
+    if (
+        not np.isfinite(ridge)
+        or ridge < 0
+        or (huber_m is not None and (not np.isfinite(huber_m) or huber_m <= 0))
+    ):
+        raise ValueError("Pivot regularization parameters must be nonnegative/positive and finite")
+    use_huber = ridge > 0 or huber_m is not None
+    required = max(MIN_PIVOT_FIT_SAMPLES, int(np.ceil(MIN_PIVOT_INLIER_FRACTION * len(fit))))
+    if use_huber:
+        huber_scale = MOCOPI_PIVOT_HUBER_M if huber_m is None else float(huber_m)
+        estimate, design, res = _pivot_huber_ridge(fit, ridge=ridge, huber_m=huber_scale)
+        keep = res <= inlier_m
+        inliers = int(keep.sum())
+        well_conditioned = True
+    else:
+        keep = _pivot_consensus(fit, inlier_m, max_condition, 128)
+        inliers = int(keep.sum()) if keep is not None else 0
+        well_conditioned = keep is not None
+    if inliers < required:
+        raise PivotConsensusError(
+            {
+                "well_conditioned_fit": well_conditioned,
+                "fit_inliers": inliers,
+                "fit_samples": len(fit),
+                "required_fit_inliers": required,
+                "inlier_threshold_m": inlier_m,
+                "fit_second_axis_deg": float(np.rad2deg(_rotation_span(fit)[1])),
+                "validation_second_axis_deg": float(np.rad2deg(_rotation_span(validation)[1])),
+                "min_second_axis_deg": float(min_second_axis_deg),
+            }
+        )
+    accepted = fit[keep]
+    if use_huber:
+        offset, anchor = estimate[:3], estimate[3:]
+        validation_offset, validation_design, _ = _pivot_huber_ridge(
+            validation, ridge=ridge, huber_m=huber_scale
+        )
+        span = _rotation_span(fit)
+    else:
+        estimate, design = _pivot_linear(accepted, max_condition)
+        offset, anchor = estimate[:3], estimate[3:]
+        validation_offset, validation_design = _pivot_linear(validation, max_condition)
+        span = _rotation_span(accepted)
     validation_span = _rotation_span(validation)
     checks = _pivot_metrics(validation, offset, anchor)
     repeatability = float(np.linalg.norm(offset - validation_offset[:3]))
     second_axis = np.rad2deg(min(span[1], validation_span[1]))
-    p95 = checks["fixed_point_error_m"]["p95"]
+    p95 = checks["dispersion_m"]["p95"] if validate_dispersion_only else checks["fixed_point_error_m"]["p95"]
     failures = []
-    if second_axis < 4:
+    if second_axis < min_second_axis_deg:
         failures.append(
-            f"second rotation axis spread {second_axis:.2f} deg < 4 deg; add sideways and forward tilts"
+            f"second rotation axis spread {second_axis:.2f} deg < {min_second_axis_deg:g} deg; "
+            "add sideways and forward tilts"
         )
     if p95 > max_validation_p95_m:
+        label = "contact cluster P95" if validate_dispersion_only else "fixed contact P95"
         failures.append(
-            f"fixed contact P95 {p95 * 1000:.2f} mm > {max_validation_p95_m * 1000:.2f} mm; check sliding"
+            f"{label} {p95 * 1000:.2f} mm > {max_validation_p95_m * 1000:.2f} mm; check sliding"
         )
-    if repeatability > max_validation_p95_m:
+    if repeatability > repeatability_limit:
         failures.append(
             f"contact offset changed by {repeatability * 1000:.2f} mm; check the grip, mount and World reset"
         )
@@ -188,7 +336,10 @@ def fit_registration(source, target, check_source, check_target, *, max_error_m)
     fit, check = (errors(np.linalg.norm(p @ r.T + t[:3, 3] - q, axis=1)) for p, q in ((a, b), (c, d)))
     if not np.isfinite(max_error_m) or max_error_m <= 0 or max(fit["p95"], check["p95"]) > max_error_m:
         raise ValueError(
-            "Rigid registration failed fit or independent validation. Check units, reflection and drift."
+            "Rigid registration failed fit or independent validation. "
+            f"Fit P95 {fit['p95'] * 1000:.1f} mm, validation P95 {check['p95'] * 1000:.1f} mm "
+            f"(max {check['max'] * 1000:.1f} mm, limit {max_error_m * 1000:g} mm). "
+            "Check units, reflection and drift."
         )
     return t, {
         "fit_m": fit,
@@ -216,16 +367,42 @@ def _interpolate(curve, value):
     return float(np.interp(value, curve[:, 0], curve[:, 1]))
 
 
-def map_gripper(mapping, count):
+def nominal_gripper_inverted(mapping):
+    """Detect reversed display endpoints in a nominal With Camera calibration."""
+    if mapping.get("angle_source") != "nominal_cad":
+        return False
+    curve = _curve(mapping["angle_to_robot_joint_deg"])
+    # In the With Camera CAD model, opening either jaw decreases its joint angle.
+    return bool(curve[0, 1] < curve[-1, 1])
+
+
+def map_gripper(mapping, count, *, invert=False):
     """Convert raw human encoder count -> physical aperture angle -> robot CAD joint degrees."""
     human = _curve(mapping["human_count_to_angle_deg"])
     robot = _curve(mapping["angle_to_robot_joint_deg"])
     physical = _interpolate(human, count)
+    if "working_closed_count" in mapping:
+        closed = _interpolate(human, mapping["working_closed_count"])
+        opened = float(human[:, 1].max())
+        if mapping.get("angle_source") != "nominal_cad" or not 0 <= closed < opened:
+            raise ValueError("The observed closed position must precede the nominal open endpoint")
+        # Preserve the calibrated open stop. Counts on the closed side of the
+        # observed contact are still checked against the motor calibration above.
+        physical = float(np.interp(physical, (closed, opened), (0.0, opened)))
     joint = _interpolate(robot, physical)
+    target = joint
+    if invert:
+        lower, upper = sorted((robot[0, 1], robot[-1, 1]))
+        # Keep the reflected endpoint inside the calibrated curve despite rounding.
+        target = float(np.clip(lower + (upper - joint), lower, upper))
     limits = np.asarray(mapping["safe_robot_joint_deg"], dtype=float)
-    if limits.shape != (2,) or not np.isfinite(limits).all() or not limits[0] <= joint <= limits[1]:
+    if (
+        limits.shape != (2,)
+        or not np.isfinite(limits).all()
+        or not limits[0] <= min(joint, target) <= max(joint, target) <= limits[1]
+    ):
         raise ValueError("Requested angle exceeds measured safe gripper limits")
-    return physical, joint
+    return physical, target
 
 
 def interval(stamps, when, gap):

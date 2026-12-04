@@ -4,6 +4,7 @@ import json
 import shutil
 import time
 from pathlib import Path
+from threading import Event
 
 import pytest
 from telegrip.mocopi.config import load_config
@@ -111,6 +112,8 @@ def until(recorder, predicate):
 
 
 def test_hundred_attempts_and_interrupted_take(tmp_path):
+    from telegrip.mocopi.dataset.capture import CaptureRejectedError
+
     class FastSource:
         def __init__(self, *_):
             pass
@@ -130,6 +133,8 @@ def test_hundred_attempts_and_interrupted_take(tmp_path):
         def capture(self, raw, stop, started):
             raw.mkdir(parents=True)
             started(time.monotonic(), time.monotonic())
+            if raw.parent.name == "attempt-0002":
+                raise RuntimeError("Tracking interruption") from CaptureRejectedError("Tracking interruption")
 
     settings = RecordingSettings(
         "mocopi", "local/test-100", "Task", "world", num_episodes=100, countdown_s=0, reset_time_s=0
@@ -152,11 +157,59 @@ def test_hundred_attempts_and_interrupted_take(tmp_path):
     status = rec.status()
     assert status["current_phase"] == "completed"
     assert (status["attempted_episodes"], status["saved_episodes"], status["rejected_episodes"]) == (
-        102,
+        103,
         100,
-        1,
+        2,
     )
-    assert [r["attempt"] for r in status["episodes"]] == list(range(102))
+    assert status["episodes"][2]["reason"] == "Tracking interruption"
+    assert [r["attempt"] for r in status["episodes"]] == list(range(103))
+
+
+def test_redeems_synchronized_ik_rejections_using_pose_solver(tmp_path, monkeypatch):
+    cal = {
+        "calibration_id": "fake",
+        "sides": {"left": {}, "right": {}},
+        "model_provenance": {"fake": True},
+        "world": {"reference_id": "ref", "tracking_mode": "upper_body", "source": "mocopi"},
+        "evidence": "fake",
+    }
+    monkeypatch.setattr(bundle, "load_calibration", lambda *_: cal)
+    settings = RecordingSettings(
+        "human-gripper", "local/retry", "Task", "ref", calibration="fake", ik_mode="default", fake=True
+    )
+    recorder = EpisodeRecorder(
+        {"mocopi": {"tracking_mode": "upper_body"}}, settings, tmp_path / "takes", tmp_path / "data"
+    )
+    row = {
+        "attempt": 0,
+        "status": "rejected",
+        "reason": "IK",
+        "raw": str(tmp_path / "takes/attempt-0000/raw"),
+        "quality": {"passes": True},
+        "reference": "ref.json",
+        "metrics": {"blocking_frames": 12},
+        "start_s": 0,
+        "end_s": 1,
+    }
+    recorder.doc["episodes"] = [row, {"attempt": 1, "status": "rejected", "reason": "Excluded by operator"}]
+
+    def solve(_config, _raw, _calibration, _path, *, mode, **_rest):
+        assert mode == "hand-6dof"
+        return {mode: {"blocking_frames": 0}}
+
+    def build(_config, rows, _output, _repo, *, resume):
+        assert len(rows) == 1 and rows[0]["attempt"] == 0
+        assert Path(rows[0]["plan"]).name == "hand-6dof.plan.json"
+        return {"episodes": 1}
+
+    monkeypatch.setattr(pipeline, "run", solve)
+    monkeypatch.setattr(episode_batch, "build", build)
+    recorder.start(export_only=True, retry_ik=True)
+    recorder.worker.join(5)
+    status = recorder.status()
+    assert status["current_phase"] == "completed", status["error"]
+    assert [r["status"] for r in status["episodes"]] == ["converted", "rejected"]
+    assert status["episodes"][0]["reason"] is None
 
 
 def test_record_resume_and_multi_episode_export(tmp_path):
@@ -186,6 +239,8 @@ def test_record_resume_and_multi_episode_export(tmp_path):
     rec.start()
     until(rec, lambda s: s["current_phase"] == "recording")
     rec.control("rerecord")
+    until(rec, lambda s: s["current_phase"] == "resetting")
+    rec.control("next")
     until(rec, lambda s: s["attempted_episodes"] == 2 and s["current_phase"] == "recording")
     rec.control("pause")
     until(rec, lambda s: s["current_phase"] == "paused")
@@ -445,10 +500,170 @@ def test_receive_detects_world_reset():
                 )
             ]
 
-    device = _Receive(SimpleNamespace(observe=lambda *_: None), Receiver())
+    source = SimpleNamespace(
+        calibration=None, settings=SimpleNamespace(raw_only=False), observe=lambda *_: None
+    )
+    device = _Receive(source, Receiver())
     device.poll()
     with pytest.raises(ValueError, match="World reference"):
         device.poll()
+
+
+def test_raw_calibration_rejects_pose_discontinuity_even_with_continuous_frame_ids():
+    from types import SimpleNamespace
+
+    from telegrip.mocopi.dataset.recording_sources import _Receive
+    from telegrip.mocopi.sources import fake_pair
+
+    before, _ = fake_pair(0, time.monotonic())
+    after, _ = fake_pair(0, time.monotonic())
+    before.frame_id, after.frame_id = 10, 11
+    jump = pose([0.5, 0, 0])
+    after.bones = {bone: jump @ transform for bone, transform in after.bones.items()}
+    source = SimpleNamespace(
+        config=load_config(ROOT / "config/mocopi/tracking.yaml"),
+        calibration=None,
+        settings=SimpleNamespace(raw_only=True),
+        observe=lambda *_: None,
+    )
+    samples = iter([[before], [after]])
+    receiver = _Receive(source, SimpleNamespace(poll=lambda: next(samples)))
+    receiver.start_capture(Event())
+    assert receiver.poll()[0] is before
+    with pytest.raises(ValueError, match="Head pose discontinuity"):
+        receiver.poll()
+
+
+def test_receive_ignores_pose_changes_at_take_boundaries():
+    from types import SimpleNamespace
+
+    from telegrip.mocopi.dataset.recording_sources import _Receive
+    from telegrip.mocopi.sources import fake_pair
+
+    def sample(index, x):
+        row, _ = fake_pair(0, time.monotonic())
+        row.frame_id = index
+        row.bones = {bone: pose([x, 0, 0]) @ transform for bone, transform in row.bones.items()}
+        return [row]
+
+    samples = iter([sample(0, 0), sample(1, 0.5), sample(2, 1.0), sample(3, 1.5)])
+    source = SimpleNamespace(
+        config=load_config(ROOT / "config/mocopi/tracking.yaml"),
+        calibration={"registration": {"mode": "neutral_pose"}},
+        settings=SimpleNamespace(raw_only=False),
+        observe=lambda *_: None,
+    )
+    receiver = _Receive(source, SimpleNamespace(poll=lambda: next(samples)))
+    stop = Event()
+    receiver.start_capture(stop)
+    assert receiver.poll()[0].frame_id == 0
+    stop.set()
+    assert receiver.poll()[0].frame_id == 1
+    receiver.end_capture()
+    assert receiver.poll()[0].frame_id == 2
+    receiver.start_capture(Event())
+    assert receiver.poll()[0].frame_id == 3
+
+
+def test_raw_pivot_take_publishes_coverage_and_contact_without_changing_raw_capture(tmp_path, monkeypatch):
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    from telegrip.mocopi.dataset import recording_sources
+
+    class PivotMotion(recording_sources.FakeMocopi):
+        def poll(self):
+            samples = super().poll()
+            for sample in samples:
+                t = sample.frame_id * 0.13
+                orientation = Rotation.from_rotvec([0.26 * np.sin(t), 0.25 * np.cos(t), 0.05 * np.sin(2 * t)])
+                offset = np.array([0.04, -0.03, 0.08])
+                sample.bones[18] = pose(-orientation.apply(offset), orientation.as_quat())
+                sample.bones[14] = pose()
+            return samples
+
+    monkeypatch.setattr(recording_sources, "FakeMocopi", PivotMotion)
+    config = load_config(ROOT / "config/mocopi/tracking.yaml")
+    config["camera"].update(width=96, height=64)
+    settings = RecordingSettings(
+        "mocopi",
+        "local/pivot-live",
+        "Synthetic pivot preview",
+        "test-world",
+        num_episodes=1,
+        countdown_s=0.1,
+        episode_time_s=2,
+        side="right",
+        preview=False,
+        raw_only=True,
+        fake=True,
+    )
+    recorder = EpisodeRecorder(config, settings, tmp_path / "session", tmp_path / "dataset")
+    recorder.start()
+    recorder.worker.join(12)
+    assert not recorder.worker.is_alive()
+    status = recorder.status()
+    assert status["current_phase"] == "completed", status["error"]
+    assert status["saved_episodes"] == 1 and status["dataset"] is None
+    graph = status["preview"]["pivot"]
+    assert graph["second_axis_deg_target"] == 4
+    assert graph["inlier_percent_target"] == 70
+    assert graph["contact_threshold_mm"] == 5
+    points = graph["points"]
+    assert 3 <= len(points) <= 8
+    assert points[0]["elapsed_s"] >= 0 and points[-1]["elapsed_s"] <= settings.episode_time_s
+    assert points[-1]["second_axis_deg"] > 4 and points[-1]["inlier_percent"] == 100
+    raw = Path(status["episodes"][0]["raw"]) / "mocopi.jsonl"
+    assert len(raw.read_text().splitlines()) > 3 * len(points)
+
+
+def test_raw_mocopi_pivot_mode_publishes_spine_compensated_preview(tmp_path, monkeypatch):
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    from telegrip.mocopi.dataset import recording_sources
+
+    class SwayingPivotMotion(recording_sources.FakeMocopi):
+        def poll(self):
+            samples = super().poll()
+            for sample in samples:
+                t = sample.frame_id * 0.13
+                sway = np.array([0.045 * np.sin(t), 0.035 * np.cos(1.2 * t), 0.0])
+                orientation = Rotation.from_rotvec([0.24 * np.sin(t), 0.22 * np.cos(t), 0.05 * np.sin(2 * t)])
+                offset = np.array([0.04, -0.03, 0.08])
+                sample.bones[7] = pose(np.array([0.0, 0.0, 1.3]) + sway)
+                sample.bones[18] = pose(sway - orientation.apply(offset), orientation.as_quat())
+                sample.bones[14] = pose()
+            return samples
+
+    monkeypatch.setattr(recording_sources, "FakeMocopi", SwayingPivotMotion)
+    config = load_config(ROOT / "config/mocopi/tracking.yaml")
+    config["camera"].update(width=96, height=64)
+    settings = RecordingSettings(
+        "mocopi",
+        "local/pivot-live-mocopi",
+        "Synthetic mocopi pivot preview",
+        "test-world",
+        num_episodes=1,
+        countdown_s=0.1,
+        episode_time_s=2,
+        side="right",
+        preview=False,
+        raw_only=True,
+        pivot_mode="mocopi",
+        fake=True,
+    )
+    recorder = EpisodeRecorder(config, settings, tmp_path / "session", tmp_path / "dataset")
+    recorder.start()
+    recorder.worker.join(12)
+    assert not recorder.worker.is_alive()
+    status = recorder.status()
+    assert status["current_phase"] == "completed", status["error"]
+    graph = status["preview"]["pivot"]
+    assert graph["second_axis_deg_target"] == 3.0
+    assert graph["inlier_percent_target"] == 70
+    assert graph["contact_threshold_mm"] == 50
+    assert graph["pivot_mode"] == "mocopi"
+    assert graph["points"][-1]["second_axis_deg"] > 3.0
+    assert graph["points"][-1]["inlier_percent"] >= 90
 
 
 def test_managed_trim_keeps_archives_and_omits_tail_from_alignment(tmp_path):
@@ -485,3 +700,42 @@ def test_managed_trim_keeps_archives_and_omits_tail_from_alignment(tmp_path):
     assert segments[0][-1]["grid_s"] <= trimmed.usable_end_s + 1e-9
     with pytest.raises(ValueError, match="shorter than episode"):
         RecordingSettings("mocopi", "local/test-tail", "Cube", "reference", episode_time_s=1, trim_end_s=1)
+
+
+def test_early_next_keeps_task_end_and_advances_to_reset(tmp_path):
+    pytest.importorskip("cv2")
+    from telegrip.mocopi.dataset.session import Session
+
+    config = load_config(ROOT / "config/mocopi/tracking.yaml")
+    config["camera"].update(width=96, height=64)
+    settings = RecordingSettings(
+        "mocopi",
+        "local/test-next",
+        "Cube",
+        "reference",
+        episode_time_s=30,
+        trim_end_s=1,
+        num_episodes=2,
+        reset_time_s=5,
+        countdown_s=0,
+        preview=False,
+        fake=True,
+    )
+    recorder = EpisodeRecorder(config, settings, tmp_path / "session", tmp_path / "dataset")
+    recorder.start()
+    try:
+        until(recorder, lambda s: s["current_phase"] == "recording" and s["phase_elapsed_seconds"] >= 0.4)
+        recorder.control("next")
+        status = until(recorder, lambda s: s["current_phase"] == "resetting")
+        assert status["saved_episodes"] == 1, status["episodes"]
+        row = status["episodes"][0]
+        session = Session(row["raw"])
+        assert 0.30 < row["duration_s"] < 1
+        assert row["end_s"] <= recorder.task_end_s
+        assert session.meta["trim_end_s"] == 0
+        assert session.usable_end_s is None
+    finally:
+        if recorder.worker.is_alive():
+            recorder.control("stop")
+        recorder.worker.join(5)
+    assert recorder.status()["current_phase"] == "stopped"

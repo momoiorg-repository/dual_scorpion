@@ -24,7 +24,7 @@ from .gripper_calibration import (
     map_gripper,
     transforms,
 )
-from .session import Session
+from .session import Session, accessory_stream, camera_streams, nearest_index
 
 TCP_FRAME = "scorpion_link7_jaw_axis_at_cad_zero_v1"
 
@@ -75,8 +75,8 @@ def check_sequence(rows):
         raise ValueError("Mocopi frame sequence reset; renew the reference and repeat registration")
 
 
-def world_bones_at(session, stamp, gap, bone_ids):
-    a, b, alpha = interval(session.motion_times, stamp, gap)
+def world_bones_at(session, stamp, gap, bone_ids, *, mocopi_gap_s=None):
+    a, b, alpha = interval(session.motion_times, stamp, gap if mocopi_gap_s is None else mocopi_gap_s)
     bones = {
         bone: interpolate_pose(session.motion[a]["bones"][bone], session.motion[b]["bones"][bone], alpha)
         for bone in bone_ids
@@ -266,6 +266,9 @@ def load_calibration(path, config):
     validate_pose(value["robot_from_world"])
     for profile in value["sides"].values():
         validate_pose(profile["source_from_tcp"])
+        gripper = profile["gripper"]
+        if "working_closed_count" in gripper:
+            map_gripper(gripper, gripper["working_closed_count"])
     if value.get("method") == "with_camera_table":
         from .table_calibration import validate_provenance
 
@@ -274,7 +277,113 @@ def load_calibration(path, config):
     return value
 
 
-def absolute_targets(bones, bundle):
+def calibrate_gripper_closure(config, calibration_path, raw, closed_at_s, output):
+    """Record encoder counts at camera frames where the operator confirmed closed jaws."""
+    calibration = load_calibration(calibration_path, config)
+    session = Session(raw)
+    if not closed_at_s or not closed_at_s.keys() <= calibration["sides"].keys():
+        raise ValueError("Choose a closed-jaw camera frame for each side being corrected")
+    if world_context(session) != calibration["world"] or session.meta["source"] != calibration["evidence"]:
+        raise ValueError("The closure footage and calibration must use the same World and evidence")
+    cameras = camera_streams(session)
+    maximum_gap = config["tracking"]["max_pair_dt_s"]
+    samples = {}
+    for side, stamp in closed_at_s.items():
+        name = f"gripper_{side}"
+        role = f"wrist_{side}"
+        profile = calibration["sides"][side]
+        mapping = profile["gripper"]
+        meta = session.meta.get("accessories", {}).get(name, {})
+        if (
+            any(meta.get(key) != profile[key] for key in ("sensor_id", "mount_id"))
+            or meta.get("calibration_sha256") != mapping["human_calibration_sha256"]
+        ):
+            raise ValueError(f"{side} gripper or motor calibration does not match the closure footage")
+        if role not in cameras or not np.isfinite(stamp):
+            raise ValueError(f"Select a recorded {side} wrist camera timestamp")
+        images, times = cameras[role]
+        frame = nearest_index(times, stamp)
+        image = (session.root / images[frame]["file"]).resolve()
+        if not image.is_relative_to(session.root) or not image.is_file():
+            raise ValueError(f"Missing or invalid {side} wrist image")
+        rows, counts_at = accessory_stream(session, name)
+        encoder = nearest_index(counts_at, times[frame])
+        if max(abs(times[frame] - stamp), abs(counts_at[encoder] - times[frame])) > maximum_gap:
+            raise ValueError(f"No synchronized {side} wrist image and encoder sample at that time")
+        count = rows[encoder]["count"]
+        if type(count) is not int:
+            raise ValueError(f"The {side} closure sample must be a raw encoder count")
+        mapping["working_closed_count"] = count
+        map_gripper(mapping, count)
+        samples[side] = {
+            "count": count,
+            "encoder_time_s": float(counts_at[encoder]),
+            "image_time_s": float(times[frame]),
+            "image": images[frame]["file"],
+            "image_sha256": digest(image),
+            "stream_sha256": digest(session.root / meta["file"]),
+        }
+    previous = calibration.pop("calibration_id")
+    calibration["created_at"] = datetime.now(UTC).isoformat()
+    calibration["gripper_closure"] = {
+        "source_calibration_id": previous,
+        "raw_mocopi_sha256": digest(session.root / "mocopi.jsonl"),
+        "samples": samples,
+    }
+    calibration["calibration_id"] = signature(calibration)
+    write_new_json(output, calibration)
+    return calibration
+
+
+def neutral_anchor(bundle, bones):
+    """Build per-side body-aligned neutral-pose anchors from the current Mocopi frame.
+
+    Returns ``None`` for non-neutral calibrations (e.g. desk 5-point or fixture),
+    leaving their fixed ``robot_from_world`` registration untouched.
+    """
+    registration = bundle.get("registration") or {}
+    if registration.get("mode") != "neutral_pose":
+        return None
+    if "12" not in bones or "16" not in bones:
+        return None
+    if not all(BONES[side] in bones for side in bundle["sides"]):
+        return None
+
+    from .table_calibration import NEUTRAL_POSE_ROTATIONS, NEUTRAL_TCP_BASE_M, _neutral_world_rotation
+
+    pose_preset = registration.get("pose_preset", "forward_cam_up")
+    target_rot = NEUTRAL_POSE_ROTATIONS.get(pose_preset, np.eye(3, dtype=float))
+    r_bw = _neutral_world_rotation(bones)
+    anchors = {}
+    for side, profile in bundle["sides"].items():
+        w0 = np.asarray(bones[BONES[side]], dtype=float)
+        r_wt = w0[:3, :3].T @ r_bw.T @ target_rot
+        pivot = profile.get("pivot") or {}
+        if "wrist_to_tcp_in_tcp_m" in pivot:
+            t_wt = r_wt @ np.asarray(pivot["wrist_to_tcp_in_tcp_m"], dtype=float)
+        elif "offset_m" in pivot and "tcp_to_contact_m" in profile:
+            t_wt = np.asarray(pivot["offset_m"], dtype=float) - r_wt @ np.asarray(
+                profile["tcp_to_contact_m"], dtype=float
+            )
+        else:
+            t_wt = np.asarray(profile["source_from_tcp"], dtype=float)[:3, 3]
+        tf = np.eye(4, dtype=float)
+        tf[:3, :3] = r_wt
+        tf[:3, 3] = t_wt
+        tcp_world0 = (w0 @ tf)[:3, 3]
+        rw = np.eye(4, dtype=float)
+        rw[:3, :3] = r_bw
+        rw[:3, 3] = NEUTRAL_TCP_BASE_M[side] - r_bw @ tcp_world0
+        anchors[side] = (rw, tf)
+    return anchors
+
+
+def absolute_targets(bones, bundle, *, anchor=None):
+    if anchor is not None:
+        return {
+            side: validate_pose(anchor[side][0] @ bones[BONES[side]] @ anchor[side][1])
+            for side in bundle["sides"]
+        }
     return {
         side: validate_pose(
             bundle["robot_from_world"] @ bones[BONES[side]] @ bundle["sides"][side]["source_from_tcp"]

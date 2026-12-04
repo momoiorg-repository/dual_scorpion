@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from .camera_writer import CameraWriter
-from .gripper_calibration import SIDES
+from .gripper_calibration import SIDES, nominal_gripper_inverted
 
 
 class GripperEncoder:
@@ -71,6 +71,11 @@ def open_gripper_sources(settings, path, resources, *, sides=None, calibration=N
         profile = calibration["sides"][side] if calibration is not None else None
         if profile and any(value != profile[key] for key, value in identifiers.items()):
             raise ValueError(f"{side} sensor or mount differs from the calibration")
+        invert = config.get("invert")
+        if invert is None:
+            invert = nominal_gripper_inverted(profile["gripper"]) if profile else False
+        if type(invert) is not bool:
+            raise ValueError(f"{side} gripper inversion must be true, false or automatic")
         encoder = GripperEncoder(side, config, (path.parent / config["motor_calibration"]).resolve())
         resources.callback(encoder.close)
         if profile and encoder.calibration_sha256 != profile["gripper"]["human_calibration_sha256"]:
@@ -82,6 +87,7 @@ def open_gripper_sources(settings, path, resources, *, sides=None, calibration=N
                 **identifiers,
                 "calibration_sha256": encoder.calibration_sha256,
                 "timestamp": "pc_monotonic_read_midpoint",
+                "invert": invert,
             },
         )
     return sources

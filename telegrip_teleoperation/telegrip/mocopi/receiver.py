@@ -10,6 +10,8 @@ import socket
 import struct
 import time
 
+import numpy as np
+
 from .geometry import MocopiSample, sony_pose
 
 LOG = logging.getLogger(__name__)
@@ -67,6 +69,7 @@ class MocopiDecoder:
         self.rest = {}
         self.last_frame = None
         self.stream_epoch = 0
+        self._same_definition_pending = False
 
     def decode(self, data, timestamp):
         tree = chunks(data)
@@ -76,10 +79,19 @@ class MocopiDecoder:
             rest = bone_transforms(tree, b"bndt")
             if not rest.keys() >= REQUIRED:
                 raise ValueError("Skeleton missing torso/head/arm bones")
-            # A newly received rest skeleton starts a new stream epoch.
-            self.rest = rest
-            self.last_frame = None
-            self.stream_epoch += 1
+            if (
+                self.last_frame is not None
+                and rest.keys() == self.rest.keys()
+                and all(np.array_equal(transform, self.rest[index]) for index, transform in rest.items())
+            ):
+                # An active sender periodically repeats the definition. Check the next frame
+                # number before deciding whether the sender restarted with the same skeleton.
+                self._same_definition_pending = True
+            else:
+                self.rest = rest
+                self.last_frame = None
+                self.stream_epoch += 1
+                self._same_definition_pending = False
             return None
         if not list(flatten(tree, b"fram")):
             return None
@@ -90,8 +102,12 @@ class MocopiDecoder:
             raise ValueError("Incomplete motion frame")
         numbers = list(flatten(tree, b"fnum"))
         number = int.from_bytes(numbers[0], "little") if numbers else -1
-        if number >= 0 and self.last_frame is not None and number <= self.last_frame:
-            return None  # duplicates/reordered UDP; restart requires skdf
+        if (
+            self.last_frame is not None
+            and 0 <= number <= self.last_frame
+            and (number == self.last_frame or not self._same_definition_pending)
+        ):
+            return None  # duplicate or reordered UDP without a new definition
         global_bones = {}
         for index in sorted(local):
             t = local[index].copy()
@@ -101,6 +117,11 @@ class MocopiDecoder:
             if parent >= 0 and parent not in global_bones:
                 raise ValueError("Incomplete bone hierarchy")
             global_bones[index] = global_bones[parent] @ t if parent >= 0 else t
+        if self._same_definition_pending and self.last_frame is not None and number < self.last_frame:
+            # A backward or missing frame number cannot establish continuity across skdf.
+            self.stream_epoch += 1
+            self.last_frame = None
+        self._same_definition_pending = False
         self.last_frame = number if number >= 0 else self.last_frame
         return MocopiSample(timestamp, global_bones, number, stream_epoch=self.stream_epoch)
 

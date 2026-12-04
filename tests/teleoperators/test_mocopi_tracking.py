@@ -334,6 +334,40 @@ def test_official_chunk_layout_hierarchy_and_reordered_packets():
         decoder.decode(packet()[:-1], 2)
 
 
+def test_repeated_skeleton_definition_preserves_a_running_stream_epoch():
+    decoder = MocopiDecoder()
+    definition = packet(skeleton=True)
+    decoder.decode(definition, 0.0)
+    assert decoder.decode(packet(number=7648), 0.01).stream_epoch == 1
+
+    # Real SEND repeats skdf between consecutive numbered frames during a take.
+    decoder.decode(definition, 0.02)
+    assert decoder.decode(packet(number=7648), 0.025) is None
+    assert decoder.decode(packet(number=7649), 0.03).stream_epoch == 1
+    decoder.decode(definition, 0.04)
+    assert decoder.decode(packet(number=7651), 0.05).stream_epoch == 1
+
+
+def test_repeated_definition_with_restarted_frame_counter_starts_a_new_epoch():
+    decoder = MocopiDecoder()
+    definition = packet(skeleton=True)
+    decoder.decode(definition, 0.0)
+    assert decoder.decode(packet(number=7648), 0.01).stream_epoch == 1
+    decoder.decode(definition, 0.02)
+    restarted = decoder.decode(packet(number=0), 0.03)
+    assert (restarted.stream_epoch, restarted.frame_id) == (2, 0)
+    assert decoder.decode(packet(number=1), 0.04).stream_epoch == 2
+
+
+def test_changed_skeleton_definition_starts_a_new_epoch_with_continuous_frame_numbers():
+    decoder = MocopiDecoder()
+    decoder.decode(packet(skeleton=True), 0.0)
+    assert decoder.decode(packet(number=7648), 0.01).stream_epoch == 1
+    rotation = Rotation.from_rotvec([0, 0.2, 0]).as_quat()
+    decoder.decode(packet(skeleton=True, rotations={14: rotation}), 0.02)
+    assert decoder.decode(packet(number=7649), 0.03).stream_epoch == 2
+
+
 def test_sony_axes_quaternion_change_of_basis():
     t = sony_pose([0, 0, 0, 1, 1, 2, 3])
     np.testing.assert_allclose(t[:3, 3], [3, 1, 2])

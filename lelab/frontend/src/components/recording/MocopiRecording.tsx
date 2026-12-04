@@ -3,15 +3,19 @@ import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useApi } from "@/contexts/ApiContext";
 import MocopiCameraSettings, { CameraQuality, type CameraMetrics } from "./MocopiCameraSettings";
+import MocopiTakePlayback from "./MocopiTakePlayback";
 import type { ManagedCamera as Camera, ManagedCameraRole } from "@/lib/cameraConfig";
 import HardwareReplayDialog from "./HardwareReplayDialog";
 import TableCalibrationMeasurements from "./TableCalibrationMeasurements";
 import TablePivotWizard from "./TablePivotWizard";
+import type { PivotProgress } from "./PivotLiveChart";
 import EpisodeViewer from "@/components/dataset/EpisodeViewer";
 import { getEpisode, type EpisodeDetail } from "@/lib/datasetApi";
+import { filterSelectableSerialPorts } from "@/lib/serialPorts";
+import PortDetectionModal from "@/components/ui/PortDetectionModal";
 import UrdfViewer from "@/components/UrdfViewer";
 
-type Gripper = { port: string; motor_calibration: string; sensor_id: string; mount_id: string };
+type Gripper = { port: string; motor_calibration: string; sensor_id: string; mount_id: string; invert?: boolean };
 type Mode = "mocopi" | "human-gripper" | "mujoco";
 type Config = {
   mode: Mode; repo_id: string; task: string; reference_id: string; num_episodes: number;
@@ -24,10 +28,12 @@ type Config = {
 type Attempt = {
   attempt: number; status: string; reason?: string; raw: string; duration_s?: number;
   frame_count?: number; dataset_episode_index?: number; calibration_id?: string;
+  can_retry_ik?: boolean;
   metrics?: unknown; quality?: { passes?: boolean; camera?: Record<string, CameraMetrics> }; plan?: string; reference?: string; trim_end_s?: number;
 };
 type Preview = {
   joints?: Record<string, number>; images?: Record<string, string>;
+  pivot?: PivotProgress;
   tcp?: Record<string, { position_error_m: number; orientation_error_deg: number }>;
   contacts?: unknown[]; ik_mode?: string; error?: string; updated_at?: number;
 };
@@ -41,26 +47,52 @@ type Status = {
   preview: Preview; device_status: Record<string, CameraMetrics & { hz: number; age_s: number; count?: number; physical_deg?: number; joint_deg?: number; gaps?: number; invalid?: number; bones?: number[]; error?: string; epoch?: number; read_duration_s?: number }>;
   dataset: { repo_id: string; episodes: number; path: string } | null;
   cube_setup?: Pick<CubeSetup, "table_name" | "table_top_m"> | null;
-  settings: { repo_id: string; task: string; fps: number; mode: Mode; raw_only?: boolean; fake?: boolean; reference_points: { side: string; robot_point_m: number[] }[] };
+  settings: {
+    repo_id: string; task: string; fps: number; mode: Mode; raw_only?: boolean; fake?: boolean;
+    calibration?: string; reference_id?: string; side?: string; reference_points: { side: string; robot_point_m: number[] }[];
+  };
 };
 type Stored = { id: string; phase: string; saved_episodes: number; settings: Status["settings"] };
-type Calibration = { path: string; calibration_id: string; evidence: string; sides: string[]; world: { reference_id: string } };
+type Calibration = {
+  path: string; calibration_id: string; evidence: string; sides: string[]; world: { reference_id: string };
+  gripper_invert_default?: Record<string, boolean>;
+  manual_offset?: boolean;
+  gripper_closure_for?: string | null;
+  working_closed_counts?: Record<string, number>;
+};
 
 const cameraDefaults: Camera = { device: "", name: "Head camera", enabled: true, width: 640, height: 480, fps: 30, fourcc: "MJPG", rotation: 0 };
 const wristDefaults: Camera = { ...cameraDefaults, name: "", enabled: false };
 const fallback: Config = {
   mode: "human-gripper", repo_id: "local/hg-run", task: "Pick and place the cube", reference_id: "",
-  num_episodes: 10, episode_time_s: 30, trim_end_s: 0, reset_time_s: 10, countdown_s: 3, fps: 30,
-  calibration: "", side: "left", park: "0 0 0 0 0 0 0 0", obstacles: "", cube_scene: "", ik_mode: "collision-aware",
+  num_episodes: 10, episode_time_s: 30, trim_end_s: 0, reset_time_s: 10, countdown_s: 5, fps: 30,
+  calibration: "", side: "left", park: "0 0 0 0 0 0 0 0", obstacles: "", cube_scene: "", ik_mode: "hand-6dof",
   conversion: "batch", reference_points: "", reference_time_s: 40, preview: true, fake: false, resume_dataset: false,
   host: "0.0.0.0", port: 12351, source_ip: "", tracking_mode: "upper_body",
   camera: cameraDefaults, grippers: {}, wrist_cameras: {},
 };
+function playCueTone(freq: number, durationMs = 110) {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + durationMs / 1000);
+    osc.onended = () => { void ctx.close().catch(() => {}); };
+  } catch { /* ignore when audio is unavailable */ }
+}
 const inputStyle = "min-w-0 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm";
 const panel = "rounded-xl border border-border bg-card p-5";
 const fields = "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="grid gap-1.5 text-sm text-muted-foreground"><span>{label}</span>{children}</label>;
+  return <label className="grid min-w-0 gap-1.5 text-sm text-muted-foreground"><span>{label}</span>{children}</label>;
 }
 function loadConfig(): Config {
   try {
@@ -70,7 +102,8 @@ function loadConfig(): Config {
       side, { ...wristDefaults, ...wrist, enabled: wrist.enabled ?? true,
         device: wrist.device === "/dev/video0" && wrist.device === camera.device && wrist.rotation === undefined ? "" : wrist.device },
     ]));
-    return { ...fallback, ...saved, camera, wrist_cameras };
+    const ik_mode = saved.ik_mode === "default" ? "hand-6dof" : saved.ik_mode ?? fallback.ik_mode;
+    return { ...fallback, ...saved, camera, wrist_cameras, ik_mode };
   }
   catch { return fallback; }
 }
@@ -91,12 +124,18 @@ export default function MocopiRecording() {
   const [sessions, setSessions] = useState<Stored[]>([]);
   const [calibrations, setCalibrations] = useState<Calibration[]>([]);
   const [ports, setPorts] = useState<string[]>([]);
+  const [findingPortSide, setFindingPortSide] = useState<"left" | "right" | null>(null);
   const [cameraTestBusy, setCameraTestBusy] = useState(false);
+  const [soundCue, setSoundCue] = useState(true);
+  const lastCueRef = useRef<{ phase?: string; tick?: number }>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pivotOpen, setPivotOpen] = useState(false);
   const tableCalibration = useRef<HTMLDetailsElement>(null);
-  const [calibrationJob, setCalibrationJob] = useState({ command: "cad", side: "left", closed_cad_deg: "", view_mapping: "", fit: "", validation: "", recipe: "", measurement: "" });
+  const [calibrationJob, setCalibrationJob] = useState({
+    command: "cad", side: "left", pivot_mode: "mocopi" as "strict" | "mocopi", max_contact_mm: "",
+    closed_cad_deg: "", view_mapping: "", fit: "", validation: "", recipe: "", measurement: "",
+  });
   const [jobId, setJobId] = useState("");
   const [job, setJob] = useState<{ status: string; result?: unknown; error?: string } | null>(null);
   const [cubeScene, setCubeScene] = useState("");
@@ -106,6 +145,7 @@ export default function MocopiRecording() {
   const [rebuildRepo, setRebuildRepo] = useState("");
   const [selectedTakes, setSelectedTakes] = useState<number[]>([]);
   const [episode, setEpisode] = useState<EpisodeDetail | null>(null);
+  const [playbackTake, setPlaybackTake] = useState<number | null>(null);
   const reviewEpisode = useCallback((repoId: string, index: number) => {
     void getEpisode(baseUrl, fetchWithHeaders, repoId, index)
       .then(setEpisode).catch(e => setError(e.message));
@@ -121,20 +161,46 @@ export default function MocopiRecording() {
     return result as T;
   }, [baseUrl, fetchWithHeaders]);
   const root = "/mocopi-recording";
+  const refreshPorts = useCallback(async () => {
+    try {
+      const r = await api<{ ports: ({ port?: string; device?: string } | string)[]; by_id?: Record<string, string> }>(
+        root + "/serial-ports",
+      );
+      const list = filterSelectableSerialPorts(
+        r.ports.map(p => typeof p === "string" ? p : p.port ?? p.device ?? "").filter(Boolean),
+      );
+      setPorts(list);
+      return { ports: list, byId: r.by_id ?? {} };
+    } catch (e) {
+      setError((e as Error).message);
+      return { ports: [] as string[], byId: {} as Record<string, string> };
+    }
+  }, [api]);
   const refresh = useCallback(() => {
     void api<Stored[]>(root + "/sessions").then(setSessions).catch(e => setError(e.message));
     void api<Calibration[]>(root + "/calibrations").then(setCalibrations).catch(e => setError(e.message));
-  }, [api]);
+    void refreshPorts();
+  }, [api, refreshPorts]);
   useEffect(refresh, [refresh]);
   useEffect(() => { localStorage.setItem("lelab.mocopi.settings", JSON.stringify(cfg)); }, [cfg]);
   useEffect(() => {
     localStorage.setItem("lelab.mocopi.session", id);
     setEpisode(null);
+    setPlaybackTake(null);
     setSelectedTakes([]);
     setHardwareAttempt(null);
     setJobId("");
     setJob(null);
     if (!id) return;
+    let stopped = false;
+    void api<Status>(root + "/sessions/" + id)
+      .then(next => { if (!stopped) setStatus(next); })
+      .catch(e => { if (!stopped) setError(String(e)); });
+    return () => { stopped = true; };
+  }, [api, id]);
+  const activeSession = Boolean(id && status?.id === id && status.recording_active);
+  useEffect(() => {
+    if (!activeSession) return;
     let stopped = false;
     let pending = false;
     const poll = async () => {
@@ -146,10 +212,9 @@ export default function MocopiRecording() {
       } catch (e) { if (!stopped) setError(String(e)); }
       finally { pending = false; }
     };
-    void poll();
     const interval = window.setInterval(poll, 350);
     return () => { stopped = true; window.clearInterval(interval); };
-  }, [api, id]);
+  }, [activeSession, api, id]);
   useEffect(() => {
     if (!jobId) return;
     const interval = window.setInterval(() => {
@@ -176,6 +241,29 @@ export default function MocopiRecording() {
   }, [api, refresh]);
   const phase = status?.current_phase;
   const selectedMark = phase === "recording" ? status?.settings.reference_points?.[status.reference_index] : undefined;
+  const remainingSec = status?.remaining_s != null ? Math.ceil(status.remaining_s) : null;
+  useEffect(() => {
+    if (!soundCue || !status?.recording_active || !phase) {
+      lastCueRef.current = { phase };
+      return;
+    }
+    const prev = lastCueRef.current;
+    if (prev.phase !== phase) {
+      if (phase === "recording") {
+        playCueTone(880, 180);
+      } else if (prev.phase === "recording" && (phase === "resetting" || phase === "validating" || phase === "saving" || phase === "completed")) {
+        playCueTone(520, 100);
+        window.setTimeout(() => playCueTone(660, 140), 120);
+      }
+      lastCueRef.current = { phase, tick: undefined };
+    }
+    if ((phase === "countdown" || phase === "resetting") && remainingSec != null && remainingSec >= 1 && remainingSec <= 3) {
+      if (lastCueRef.current.tick !== remainingSec) {
+        lastCueRef.current = { phase, tick: remainingSec };
+        playCueTone(660, 90);
+      }
+    }
+  }, [phase, remainingSec, soundCue, status?.recording_active]);
   useEffect(() => {
     if (!id || !phase || pivotOpen) return;
     const keydown = (event: KeyboardEvent) => {
@@ -211,13 +299,16 @@ export default function MocopiRecording() {
         reference_points: marks });
     } catch (e) { setError((e as Error).message); }
   }
-  function captureCalibrationTake(options?: { task: string; referenceId: string; seconds: number }) {
+  function captureCalibrationTake(options?: {
+    task: string; referenceId: string; seconds: number; side: "left" | "right"; pivotMode?: "strict" | "mocopi";
+  }) {
     const { park, calibration, source_ip, side, obstacles, cube_scene, ...rest } = cfg;
     return run("/start", { ...rest, mode: "mocopi", raw_only: true, repo_id: "local/calibration-raw",
       num_episodes: 1, trim_end_s: 0, resume_dataset: false, grippers: {}, reference_points: [],
       source_ip: source_ip || null, ...(options && {
-        task: options.task, reference_id: options.referenceId, episode_time_s: options.seconds,
+        task: options.task, reference_id: options.referenceId, episode_time_s: options.seconds, side: options.side,
         countdown_s: 3, reset_time_s: 0, preview: false, fake: cfg.mode === "mocopi" && cfg.fake,
+        ...(options.pivotMode ? { pivot_mode: options.pivotMode } : {}),
       }) });
   }
   const cubePaths = JSON.stringify([cfg.side, cfg.obstacles, cfg.cube_scene]);
@@ -252,6 +343,26 @@ export default function MocopiRecording() {
     cad: ["closed_cad_deg", "view_mapping"], pivot: ["fit", "validation"], calibrate: ["recipe", "fit", "validation", "closed_cad_deg", "view_mapping"], rigidity: ["measurement"],
   }[calibrationJob.command] ?? [];
   const savedGripperEndpoints = !calibrationJob.closed_cad_deg.trim();
+  const selectedCalibration = calibrations.find(cal => cal.path === cfg.calibration);
+  const recordingCalibration = calibrations.find(cal =>
+    cal.gripper_closure_for && cal.gripper_closure_for === selectedCalibration?.calibration_id
+  ) ?? selectedCalibration;
+  const gripperInvertDefaults = recordingCalibration?.gripper_invert_default;
+  const workingClosedCounts = recordingCalibration?.working_closed_counts ?? {};
+  const captureCalibration = calibrations.find(cal => cal.path === status?.settings.calibration);
+  const playbackClosure = calibrations.find(cal =>
+    cal.gripper_closure_for && cal.gripper_closure_for === captureCalibration?.calibration_id
+  );
+  const playbackCalibrations = status?.settings.mode === "human-gripper" ? calibrations
+    .filter(cal => cal.path !== status.settings.calibration
+      && cal.world.reference_id === status.settings.reference_id
+      && cal.evidence === (status.settings.fake ? "fake" : "real")
+      && (status.settings.side ? cal.sides.includes(status.settings.side) : cal.sides.length === 2))
+    .map(cal => {
+      const label = cal.gripper_closure_for ? "閉じ位置補正" : cal.manual_offset ? "Pivot なし（手入力）" : "保存済みの校正";
+      return { path: cal.path, label: `${label} · ${cal.calibration_id.slice(0, 8)}` };
+    })
+    : [];
   const changeCamera = (role: ManagedCameraRole, camera: Camera) => setCfg(old => role === "head"
     ? { ...old, camera }
     : { ...old, wrist_cameras: { ...old.wrist_cameras, [role === "wrist_left" ? "left" : "right"]: camera } });
@@ -290,12 +401,64 @@ export default function MocopiRecording() {
         </div>
       </header>
       <TablePivotWizard open={pivotOpen} setOpen={setPivotOpen} initialSide={cfg.side === "left" ? "left" : "right"}
+        initialMode="pivot" defaultPivotProfile="mocopi" defaultDeskMode="neutral_pose"
         initialReference={cfg.reference_id} api={api} baseUrl={baseUrl} status={status}
         blocked={busySetup || cameraTestBusy || job?.status === "running"} captureError={error}
         capture={captureCalibrationTake} stop={() => control("stop")}
-        continueCalibration={(side, reference, fit, validation) => {
+        tracking={{
+          host: cfg.host,
+          port: cfg.port,
+          source_ip: cfg.source_ip,
+          tracking_mode: cfg.tracking_mode,
+          sensor_id: cfg.side ? cfg.grippers[cfg.side]?.sensor_id : undefined,
+          mount_id: cfg.side ? cfg.grippers[cfg.side]?.mount_id : undefined,
+          motor_calibration: cfg.side ? cfg.grippers[cfg.side]?.motor_calibration : undefined,
+          grippers: {
+            left: cfg.grippers.left,
+            right: cfg.grippers.right,
+          },
+        }}
+        applyCalibration={applied => {
+          setCfg(old => {
+            const calibratedSides = applied.sides?.length ? applied.sides : [applied.side];
+            const nextGrippers = { ...old.grippers };
+            for (const s of calibratedSides) {
+              const current = nextGrippers[s] ?? { port: "", motor_calibration: "", sensor_id: "", mount_id: "" };
+              const motorCal = applied.motorCalibrationPaths?.[s]
+                || (s === applied.side ? applied.motorCalibrationPath : undefined)
+                || "";
+              nextGrippers[s] = {
+                ...current,
+                motor_calibration: current.motor_calibration || motorCal,
+                sensor_id: current.sensor_id || (s === applied.side ? applied.sensorId : `mocopi-${s}-wrist`),
+                mount_id: current.mount_id || applied.mountId,
+              };
+            }
+            return {
+              ...old,
+              mode: "human-gripper",
+              side: calibratedSides.length > 1 ? "" : calibratedSides[0],
+              calibration: applied.calibrationPath,
+              reference_id: applied.referenceId,
+              reference_points: applied.referencePoints,
+              grippers: nextGrippers,
+            };
+          });
+          refresh();
+        }}
+        continueCalibration={(side, reference, fit, validation, pivotProfile) => {
           setCfg(old => ({ ...old, mode: "human-gripper", side, reference_id: reference }));
-          setCalibrationJob(old => ({ ...old, command: "calibrate", side, fit, validation, closed_cad_deg: "", view_mapping: "" }));
+          setCalibrationJob(old => ({
+            ...old,
+            command: "calibrate",
+            side,
+            fit,
+            validation,
+            pivot_mode: pivotProfile ?? "mocopi",
+            max_contact_mm: pivotProfile === "mocopi" ? "50" : "",
+            closed_cad_deg: "",
+            view_mapping: "",
+          }));
           const form = tableCalibration.current;
           if (form) { form.open = true; form.scrollIntoView({ block: "start" }); }
         }} />
@@ -316,10 +479,10 @@ export default function MocopiRecording() {
             ["countdown_s", "Initial countdown (s)"], ["fps", "Dataset FPS"],
           ] as const).map(([key, title]) => <Field key={key} label={title}><input className={inputStyle} type="number" step="any"
             value={cfg[key]} onChange={e => set(key, Number(e.target.value))} /></Field>)}</div>
-          {cfg.mode !== "mujoco" && <Field label="Exclude last seconds (s)">
+          {cfg.mode !== "mujoco" && <Field label="Exclude last seconds on timeout (s)">
             <input className={inputStyle} type="number" min={0} step="0.1" value={cfg.trim_end_s}
               onChange={e => set("trim_end_s", Number(e.target.value))} />
-            <span className="text-xs">Applies on timeout and Next Episode. Full footage stays in Raw.</span>
+            <span className="text-xs">0 keeps the full task. Next Episode keeps footage up to the time you press it.</span>
           </Field>}
           <div className="flex flex-wrap gap-3 text-sm">
             <label><input className="mr-1" type="checkbox" checked={cfg.preview} onChange={e => set("preview", e.target.checked)} /> Preview</label>
@@ -333,16 +496,25 @@ export default function MocopiRecording() {
                 setCfg(old => ({ ...old, calibration: e.target.value, reference_id: found?.world.reference_id ?? old.reference_id }));
               }} />
             </Field>
-            <datalist id="mc-calibrations">{calibrations.map(c => <option key={c.path} value={c.path}>{c.sides.join(" / ")} · {c.evidence}</option>)}</datalist>
+            <datalist id="mc-calibrations">{calibrations.map(c => <option key={c.path} value={c.path}>
+              {c.sides.join(" / ")} · {c.evidence}{c.gripper_closure_for ? " · 閉じ位置補正" : ""}
+            </option>)}</datalist>
+            {Object.keys(workingClosedCounts).length > 0 && <p className="text-xs text-muted-foreground">
+              閉じ位置補正を適用 · {["left", "right"]
+                .filter(side => workingClosedCounts[side] !== undefined)
+                .map(side => `${side === "left" ? "左" : "右"} ${workingClosedCounts[side]}`).join(" / ")}
+            </p>}
             <Button type="button" size="sm" variant="outline" disabled={!cfg.calibration} onClick={() =>
-              void api(root + "/calibration?path=" + encodeURIComponent(cfg.calibration)).then(setCalibrationData).catch(e => setError(e.message))}>Inspect calibration</Button>
+              void api(root + "/calibration?path=" + encodeURIComponent(recordingCalibration?.path ?? cfg.calibration))
+                .then(setCalibrationData).catch(e => setError(e.message))}>Inspect calibration</Button>
             {calibrationData !== null && <pre className="max-h-60 overflow-auto text-xs">{JSON.stringify(calibrationData, null, 2)}</pre>}
             <div className={fields}>
               <Field label="Active arms"><select className={inputStyle} value={cfg.side} onChange={e => set("side", e.target.value)}>
                 <option value="left">Left</option><option value="right">Right</option><option value="">Dual</option>
               </select></Field>
               <Field label="IK mode"><select className={inputStyle} value={cfg.ik_mode} onChange={e => set("ik_mode", e.target.value)}>
-                {["default", "position-only", "hand-6dof", "hand-6dof-upper-arm", "collision-aware"].map(k => <option key={k}>{k}</option>)}
+                <option value="hand-6dof">hand-6dof（手先の位置と向き）</option>
+                {["hand-6dof-upper-arm", "collision-aware", "position-only"].map(k => <option key={k}>{k}</option>)}
               </select></Field>
               <Field label="Conversion"><select className={inputStyle} value={cfg.conversion} onChange={e => set("conversion", e.target.value)}>
                 <option value="batch">Capture first</option><option value="episode">Each episode</option>
@@ -350,7 +522,7 @@ export default function MocopiRecording() {
             </div>
             {cfg.side && <Field label="Idle arm · 8 CAD degrees"><input className={inputStyle} value={cfg.park} onChange={e => set("park", e.target.value)} /></Field>}
             <Field label="World reference ID"><input className={inputStyle} value={cfg.reference_id} onChange={e => set("reference_id", e.target.value)} /></Field>
-            <Field label="Base reference marks · side and XYZ in metres">
+            <Field label="Base reference marks · optional for neutral-pose calibration">
               <textarea className={inputStyle} rows={3} placeholder={Array(3).fill(`${cfg.side || "left"} X Y Z`).join("\n")}
                 value={cfg.reference_points} onChange={e => set("reference_points", e.target.value)} />
             </Field>
@@ -378,29 +550,81 @@ export default function MocopiRecording() {
           </details> : <p className="text-sm text-muted-foreground">Virtual overview and wrist cameras from MuJoCo.</p>}
           {cfg.mode !== "mujoco" && <details className="space-y-4 rounded-lg border p-3">
             <summary className="cursor-pointer text-sm font-medium">Devices and tracking</summary>
-            <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => {
-              void api<{ ports: { port?: string; device?: string }[] | string[] }>(root + "/serial-ports").then(r => setPorts(r.ports.map(p => typeof p === "string" ? p : p.port ?? p.device ?? ""))).catch(e => setError(e.message));
-            }}>List serial ports</Button></div>
-            <datalist id="mc-port-options">{ports.map(p => <option key={p} value={p} />)}</datalist>
+            <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => void refreshPorts()}>List serial ports</Button></div>
             <div className={fields}>
               <Field label="UDP listen IP"><input className={inputStyle} value={cfg.host} onChange={e => set("host", e.target.value)} /></Field>
               <Field label="UDP port"><input className={inputStyle} type="number" value={cfg.port} onChange={e => set("port", Number(e.target.value))} /></Field>
               <Field label="Sender IP (optional)"><input className={inputStyle} value={cfg.source_ip} onChange={e => set("source_ip", e.target.value)} /></Field>
               <Field label="Tracking mode"><select className={inputStyle} value={cfg.tracking_mode} onChange={e => set("tracking_mode", e.target.value)}><option value="upper_body">Upper body</option><option value="standard">Standard</option></select></Field>
             </div>
-            {cfg.mode === "human-gripper" && ["left", "right"].map(side => {
+            {cfg.mode === "human-gripper" && (["left", "right"] as const).map(side => {
               if (cfg.side && cfg.side !== side) return null;
-              const gripper = cfg.grippers[side] ?? { port: "", motor_calibration: "", sensor_id: "", mount_id: "" };
+              const gripper: Gripper = cfg.grippers[side] ?? { port: "", motor_calibration: "", sensor_id: "", mount_id: "" };
+              const portOptions = gripper.port && !ports.includes(gripper.port) ? [gripper.port, ...ports] : ports;
+              const autoInvert = gripperInvertDefaults?.[side];
               return <div key={side} className="space-y-3 border-t pt-3">
-                <h3 className="text-sm font-medium">{side} HumanGripper</h3>
-                <div className={fields}>{Object.entries(gripper).map(([k, v]) => <Field key={k} label={k.replace(/_/g, " ")}>
-                  <input className={inputStyle} list={k === "port" ? "mc-port-options" : undefined} value={v}
-                    onChange={e => set("grippers", { ...cfg.grippers, [side]: { ...gripper, [k]: e.target.value } })} /></Field>)}</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">{side === "left" ? "Left (HumanGripper_L)" : "Right (HumanGripper_R)"}</h3>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setFindingPortSide(side)}>
+                    Find port
+                  </Button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="port">
+                    <select className={inputStyle + " w-full"} value={gripper.port}
+                      onChange={e => set("grippers", { ...cfg.grippers, [side]: { ...gripper, port: e.target.value } })}>
+                      <option value="">Select a port (or click Find port)</option>
+                      {portOptions.map(p => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="motor calibration">
+                    <input className={inputStyle + " w-full"} value={gripper.motor_calibration}
+                      onChange={e => set("grippers", { ...cfg.grippers, [side]: { ...gripper, motor_calibration: e.target.value } })} />
+                  </Field>
+                  <Field label="sensor id">
+                    <input className={inputStyle + " w-full"} value={gripper.sensor_id}
+                      onChange={e => set("grippers", { ...cfg.grippers, [side]: { ...gripper, sensor_id: e.target.value } })} />
+                  </Field>
+                  <Field label="mount id">
+                    <input className={inputStyle + " w-full"} value={gripper.mount_id}
+                      onChange={e => set("grippers", { ...cfg.grippers, [side]: { ...gripper, mount_id: e.target.value } })} />
+                  </Field>
+                  <Field label="開閉方向 (Gripper direction)">
+                    <select className={inputStyle + " w-full"}
+                      value={gripper.invert === undefined ? "auto" : gripper.invert ? "inverted" : "calibrated"}
+                      onChange={e => {
+                        const direction = e.target.value;
+                        set("grippers", { ...cfg.grippers, [side]: {
+                          ...gripper, invert: direction === "auto" ? undefined : direction === "inverted",
+                        } });
+                      }}>
+                      <option value="auto">Automatic{autoInvert === undefined ? "" : autoInvert ? " (inverted)" : " (as calibrated)"}</option>
+                      <option value="calibrated">As calibrated</option>
+                      <option value="inverted">Invert open / close</option>
+                    </select>
+                  </Field>
+                </div>
               </div>;
             })}
           </details>}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button onClick={start} disabled={cameraTestBusy && cfg.mode !== "mujoco"}>Start Recording</Button>
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">開始前待ち
+              <select aria-label="開始前待ち時間" className={inputStyle + " py-1 text-xs"}
+                value={[0, 3, 5, 8, 10].includes(cfg.countdown_s) ? String(cfg.countdown_s) : "custom"}
+                onChange={e => { if (e.target.value !== "custom") set("countdown_s", Number(e.target.value)); }}>
+                <option value="0">0秒</option>
+                <option value="3">3秒</option>
+                <option value="5">5秒（おすすめ）</option>
+                <option value="8">8秒</option>
+                <option value="10">10秒</option>
+                {![0, 3, 5, 8, 10].includes(cfg.countdown_s) && <option value="custom">{cfg.countdown_s}秒</option>}
+              </select>
+            </label>
+            <label className="flex items-center gap-1 text-xs text-muted-foreground">
+              <input type="checkbox" checked={soundCue} onChange={e => setSoundCue(e.target.checked)} />
+              合図音
+            </label>
             <select aria-label="Recover recording" className={inputStyle} value={id} onChange={e => { setStatus(null); setId(e.target.value); }}>
               <option value="">Open a saved session</option>
               {sessions.map(s => <option key={s.id} value={s.id}>{s.settings.repo_id} · {s.saved_episodes} · {s.phase}</option>)}
@@ -426,6 +650,33 @@ export default function MocopiRecording() {
               {status && <span>Disk free {(status.disk_free_bytes / 1e9).toFixed(1)} GB</span>}
               <span>Right / Left / Esc · Space pauses</span>
             </div>
+            {isRunning && (phase === "preparing" || phase === "countdown" || phase === "resetting" || phase === "paused" || (phase === "recording" && !selectedMark)) && (
+              <div role="status" aria-live="polite" className={`rounded-md border px-3 py-2.5 text-sm ${
+                phase === "recording"
+                  ? "border-emerald-600/50 bg-emerald-600/10"
+                  : phase === "countdown" || phase === "resetting"
+                    ? "border-amber-500/60 bg-amber-500/10"
+                    : "border-border bg-muted/40"
+              }`}>
+                {phase === "preparing" && <p className="font-medium">デバイス接続中（Mocopi・カメラ・グリッパーの起動待ち）…</p>}
+                {phase === "countdown" && <>
+                  <p className="font-semibold">開始前カウントダウン · あと <span className="text-lg tabular-nums">{remainingSec ?? 0}</span> 秒</p>
+                  <p className="text-xs text-muted-foreground">マウスから手を離し、両手のグリッパーを正面のニュートラル姿勢で構えてください（→ で即開始）。</p>
+                </>}
+                {phase === "resetting" && <>
+                  <p className="font-semibold">環境リセット中 · あと <span className="text-lg tabular-nums">{remainingSec ?? 0}</span> 秒</p>
+                  <p className="text-xs text-muted-foreground">物体を元の位置に戻し、残り 3 秒までに両手のグリッパーを正面で構えてください（→ でリセット終了）。</p>
+                </>}
+                {phase === "paused" && <>
+                  <p className="font-semibold">一時停止中</p>
+                  <p className="text-xs text-muted-foreground">再開（Space / Resume）すると環境リセット待機を経て次のテイクを始めます。</p>
+                </>}
+                {phase === "recording" && !selectedMark && <>
+                  <p className="font-semibold">録画中 · 残り <span className="text-lg tabular-nums">{remainingSec ?? 0}</span> 秒</p>
+                  <p className="text-xs text-muted-foreground">完了して次へ → [→] · やり直し（環境リセット待機あり）→ [←] · 一時停止 → [Space]</p>
+                </>}
+              </div>
+            )}
             {selectedMark && status && <div className="space-y-2 rounded-md border border-amber-600/50 p-3 text-sm">
               <p>基準点 {status.reference_index + 1}/{status.reference_required} · {selectedMark.side === "right" ? "右" : "左"} · Base XYZ ({selectedMark.robot_point_m.join(", ")}) m</p>
               <p className="text-muted-foreground">接触点を保持して確認します。全点を通過するとタスク収録が始まります。</p>
@@ -443,6 +694,8 @@ export default function MocopiRecording() {
               {!isRunning && status && <>
                 <Button variant="outline" onClick={() => control("restart")}>Resume Session</Button>
                 <Button variant="outline" disabled={status.settings.raw_only || status.saved_episodes === status.converted_episodes} onClick={() => control("export")}>Convert Saved Episodes</Button>
+                {status.episodes.some(row => row.can_retry_ik) && <Button variant="outline" disabled={busy}
+                  onClick={() => control("retry-ik")}>IK 不合格テイクを再変換</Button>}
               </>}
               {!isRunning && status?.dataset && <Button variant="outline"
                 onClick={() => void run("/sessions/" + id + "/verify/dataset", {}, true)}>Verify Dataset</Button>}
@@ -501,6 +754,17 @@ export default function MocopiRecording() {
             <option value="rigidity">Independent rigidity validation</option></select></Field>
           <Field label="Calibration side"><select className={inputStyle} value={calibrationJob.side}
             onChange={e => setCalibrationJob(old => ({ ...old, side: e.target.value }))}><option value="left">Left</option><option value="right">Right</option></select></Field>
+          {["pivot", "calibrate"].includes(calibrationJob.command) && <>
+            <Field label="Pivot mode"><select className={inputStyle} value={calibrationJob.pivot_mode}
+              onChange={e => setCalibrationJob(old => ({ ...old, pivot_mode: e.target.value as "strict" | "mocopi" }))}>
+              <option value="mocopi">Mocopi 補正（50 mm）</option>
+              <option value="strict">高精度厳密（5 mm）</option>
+            </select></Field>
+            <Field label="Max contact (mm, optional)"><input className={inputStyle} type="number" step="any"
+              placeholder={calibrationJob.pivot_mode === "mocopi" ? "50" : "5"}
+              value={calibrationJob.max_contact_mm}
+              onChange={e => setCalibrationJob(old => ({ ...old, max_contact_mm: e.target.value }))} /></Field>
+          </>}
           {calibrationFields.map(field => <Field key={field} label={field === "closed_cad_deg" ? "Closed CAD angle (optional)" :
             field === "view_mapping" ? "With Camera mapping (auto-detect if blank)" : field.replace(/_/g, " ")}><input className={inputStyle}
             type={field === "closed_cad_deg" ? "number" : "text"} step={field === "closed_cad_deg" ? "any" : undefined}
@@ -510,14 +774,29 @@ export default function MocopiRecording() {
           Leave the angle blank to use the saved With Camera gripper endpoints.
         </p>}
         <Button disabled={busy || (calibrationJob.command === "calibrate" && !calibrationJob.recipe)} onClick={() => void run("/calibration-jobs", {
-          ...calibrationJob, closed_cad_deg: savedGripperEndpoints ? null : Number(calibrationJob.closed_cad_deg), calibration: cfg.calibration || null,
+          ...calibrationJob,
+          max_contact_mm: calibrationJob.max_contact_mm.trim() ? Number(calibrationJob.max_contact_mm) : null,
+          closed_cad_deg: savedGripperEndpoints ? null : Number(calibrationJob.closed_cad_deg),
+          calibration: cfg.calibration || null,
         }, true)}>Run calibration step</Button>
         {calibrationJob.command === "calibrate" && <TableCalibrationMeasurements
           useSavedGripper={savedGripperEndpoints}
           disabled={busy || !calibrationJob.fit || !calibrationJob.validation}
-          error={setError} submit={measurements => void run("/calibration-jobs", { ...calibrationJob, measurements,
-            closed_cad_deg: savedGripperEndpoints ? null : Number(calibrationJob.closed_cad_deg) }, true)} />}
+          error={setError} submit={measurements => {
+            const extra = measurements as { max_registration_mm?: string; max_orientation_deg?: string };
+            const maxReg = extra.max_registration_mm?.trim() ? Number(extra.max_registration_mm) : null;
+            const maxOri = extra.max_orientation_deg?.trim() ? Number(extra.max_orientation_deg) : null;
+            void run("/calibration-jobs", {
+              ...calibrationJob,
+              measurements,
+              max_contact_mm: calibrationJob.max_contact_mm.trim() ? Number(calibrationJob.max_contact_mm) : null,
+              max_registration_mm: maxReg,
+              max_orientation_deg: maxOri,
+              closed_cad_deg: savedGripperEndpoints ? null : Number(calibrationJob.closed_cad_deg),
+            }, true);
+          }} />}
         {job?.status === "completed" && calibrationJob.command === "cad" && <img className="max-w-3xl rounded" alt="CAD contact guide" src={baseUrl + root + "/jobs/" + jobId + "/files/cad/" + calibrationJob.side + "-contact.png"} />}
+        {job?.status === "completed" && calibrationJob.command === "pivot" && <img className="max-w-3xl rounded" alt="Pivot validation plot" src={baseUrl + root + "/jobs/" + jobId + "/files/pivot/pivot.png"} />}
       </details>
       <section className={panel + " space-y-3"}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Episode review</h2>
@@ -531,7 +810,8 @@ export default function MocopiRecording() {
               repo_id: rebuildRepo, attempts: selectedTakes, ik_mode: cfg.ik_mode,
             }, true)}>Rebuild selected takes using {cfg.ik_mode}</Button>
         </div>}
-        {status?.episodes.slice().reverse().map(row => <details className="rounded-lg border p-3" key={row.attempt}>
+        {status?.episodes.slice().reverse().map(row => <details className="rounded-lg border p-3" key={row.attempt}
+          onToggle={event => { if (!event.currentTarget.open && playbackTake === row.attempt) setPlaybackTake(null); }}>
           <summary className="cursor-pointer text-sm">Take {row.attempt + 1} · {row.status}{row.dataset_episode_index != null ? " · Dataset episode " + row.dataset_episode_index : ""}{row.reason ? " · " + row.reason : ""}</summary>
           <div className="space-y-2 pt-2 text-sm">
             <p>{status.settings.task} · {row.raw} · {row.frame_count ?? "—"} camera frames · {row.duration_s?.toFixed(2) ?? "—"} s</p>
@@ -546,6 +826,15 @@ export default function MocopiRecording() {
               <Button size="sm" variant="outline" onClick={() => void run("/sessions/" + id + "/attempt/" + row.attempt + "/exclude", {})}>Exclude from conversion</Button>}
             {row.dataset_episode_index != null && status.dataset && <Button size="sm" variant="outline"
               onClick={() => reviewEpisode(status.dataset!.repo_id, row.dataset_episode_index!)}>View video and channels</Button>}
+            {status.settings.mode !== "mujoco" && ["accepted", "converted", "rejected", "failed"].includes(row.status) &&
+              <Button size="sm" variant="outline"
+                onClick={() => setPlaybackTake(current => current === row.attempt ? null : row.attempt)}>
+                {playbackTake === row.attempt ? "再生を閉じる" : "テイクを再生"}
+              </Button>}
+            {playbackTake === row.attempt && <MocopiTakePlayback key={`${id}/${row.attempt}/${row.plan ?? ""}`}
+              api={api} baseUrl={baseUrl} path={`${root}/sessions/${id}/attempt/${row.attempt}/playback`}
+              initialCalibration={row.quality?.passes && row.reference ? playbackClosure?.path : undefined}
+              calibrations={row.quality?.passes && row.reference ? playbackCalibrations : []} />}
             {Boolean(row.trim_end_s) && <p>Dataset tail excluded · {row.trim_end_s} s</p>}
             <div className="flex flex-wrap gap-2">
               {((status.settings.mode === "mocopi" && row.status === "converted") ||
@@ -580,6 +869,23 @@ export default function MocopiRecording() {
       </section>
       {id && <HardwareReplayDialog key={id} api={api} baseUrl={baseUrl} session={id} attempt={hardwareAttempt}
         close={() => setHardwareAttempt(null)} />}
+      <PortDetectionModal
+        open={findingPortSide !== null}
+        onOpenChange={nextOpen => { if (!nextOpen) setFindingPortSide(null); }}
+        robotType="human-gripper"
+        targetLabel={findingPortSide === "left" ? "HumanGripper_L" : "HumanGripper_R"}
+        onPortDetected={detectedPort => {
+          const side = findingPortSide;
+          if (!side) return;
+          void refreshPorts().then(({ byId }) => {
+            const stablePort = byId[detectedPort] ?? detectedPort;
+            setCfg(old => {
+              const current = old.grippers[side] ?? { port: "", motor_calibration: "", sensor_id: "", mount_id: "" };
+              return { ...old, grippers: { ...old.grippers, [side]: { ...current, port: stablePort } } };
+            });
+          });
+        }}
+      />
     </main>
   );
 }

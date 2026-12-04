@@ -6,6 +6,7 @@ import numpy as np
 import yaml
 
 from . import gripper_bundle as bundle, table_calibration as table, with_camera_cad as cad
+from .gripper_calibration import PivotConsensusError, compensate_spine
 from .session import Session
 from .table_visualization import alignment_plot, cad_plot, preview_plot
 
@@ -25,22 +26,59 @@ def cad_guide(config, directory, *, side, closed, support, view_mapping=None):
     return report
 
 
-def pivot_preview(config, fit, validation, side, threshold, fit_crop=None, validation_crop=None, *, output):
+def pivot_preview(
+    config,
+    fit,
+    validation,
+    side,
+    threshold,
+    fit_crop=None,
+    validation_crop=None,
+    *,
+    output,
+    pivot_mode="strict",
+):
     first = Session(fit)
     epoch, evidence = bundle.world_context(first), first.meta["source"]
-    a, ai = table._samples(Path.cwd(), fit, side, config, epoch, evidence, fit_crop)
-    b, bi = table._samples(Path.cwd(), validation, side, config, epoch, evidence, validation_crop)
+    if pivot_mode == "mocopi":
+        a, ai, a_spine = table._samples_with_spine(Path.cwd(), fit, side, config, epoch, evidence, fit_crop)
+        b, bi, b_spine = table._samples_with_spine(
+            Path.cwd(), validation, side, config, epoch, evidence, validation_crop
+        )
+    else:
+        a, ai = table._samples(Path.cwd(), fit, side, config, epoch, evidence, fit_crop)
+        b, bi = table._samples(Path.cwd(), validation, side, config, epoch, evidence, validation_crop)
+        a_spine = b_spine = None
     if ai["sha256"] == bi["sha256"]:
         raise ValueError("Record the sweep again for independent validation")
     directory = Path(output)
     directory.mkdir(parents=True, exist_ok=False)
     identity = cad.require_model(config)
     try:
-        result = table.fit_contact(a, b, threshold)
-    except ValueError as exc:
-        bundle.write_new_json(
-            directory / "pivot.json", {"status": "failed", "reason": str(exc), "model": identity}
+        result = table.fit_contact(
+            a, b, threshold, mode=pivot_mode, fit_spine=a_spine, check_spine=b_spine
         )
+    except ValueError as exc:
+        report = {"status": "failed", "reason": str(exc), "model": identity, "pivot_mode": pivot_mode}
+        if isinstance(exc, PivotConsensusError):
+            info = exc.diagnostics
+            if info["well_conditioned_fit"]:
+                percent = 100 * info["fit_inliers"] / info["fit_samples"]
+                reason = (
+                    f"1本目の推定手首から計算した接触点は、同じ支点の周り "
+                    f"{info['inlier_threshold_m'] * 1000:g} mm に {percent:.1f}% のフレームしか収まりませんでした。"
+                    f"{info['fit_samples']}フレーム中 {info['required_fit_inliers']} 以上が必要です。"
+                )
+            else:
+                reason = "1本目の回転の広がりが小さく、支点を安定して求められませんでした。"
+            report.update(
+                reason=reason + f" 2方向目の回転の広がりは1本目 {info['fit_second_axis_deg']:.1f}°、"
+                f"2本目 {info['validation_second_axis_deg']:.1f}°（基準 {info['min_second_axis_deg']:g}°以上）です。",
+                diagnostics=info,
+            )
+        bundle.write_new_json(directory / "pivot.json", report)
+        if isinstance(exc, PivotConsensusError):
+            raise ValueError(report["reason"]) from exc
         raise
     report = {
         **result,
@@ -49,7 +87,9 @@ def pivot_preview(config, fit, validation, side, threshold, fit_crop=None, valid
         "side": side,
         "offset_mm": (np.asarray(result["offset_m"]) * 1000).tolist(),
     }
-    preview_plot(directory / "pivot.png", side, result, a, b, ai, bi)
+    plot_a = compensate_spine(a, a_spine) if pivot_mode == "mocopi" else a
+    plot_b = compensate_spine(b, b_spine) if pivot_mode == "mocopi" else b
+    preview_plot(directory / "pivot.png", side, result, plot_a, plot_b, ai, bi)
     bundle.write_new_json(directory / "pivot.json", report)
     return report
 
