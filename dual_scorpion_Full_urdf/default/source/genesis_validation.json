@@ -1,8 +1,28 @@
 {
   "engine": "Genesis",
-  "source": "scorpion v13",
-  "runtime_tested": false,
-  "urdf_and_mesh_references_validated": true,
+  "version": "1.4.4",
+  "backend": "cpu",
+  "headless": true,
+  "dofs": 16,
   "links": 17,
-  "joints": 16
+  "geoms": 402,
+  "steps": 50,
+  "state_finite": true,
+  "self_collision": true,
+  "neutral_collision": true,
+  "adjacent_collision": false,
+  "watertighten_disabled": true,
+  "runtime_tested": true,
+  "source": "Original articulated model with Fusion v22 fixed structure",
+  "camera_variant": {
+    "runtime_tested": true,
+    "links": 23,
+    "joints": 16,
+    "finite_steps": 50,
+    "rendered_rgb": [
+      "r_wrist_camera",
+      "l_wrist_camera",
+      "c270"
+    ]
+  }
 }

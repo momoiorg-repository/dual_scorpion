@@ -269,8 +269,8 @@ def write_sdf(robot, out):
     model_dir = target / "models/scorpion_wrist_cameras"
     write_xml(tree, model_dir / "model.sdf")
     config = ET.parse(stock / "models/scorpion/model.config")
-    config.find("name").text = "Scorpion with wrist cameras"
-    config.find("description").text = "Dual Scorpion with two InnoMaker wrist cameras and 16 actuated joints."
+    config.find("name").text = "Scorpion with cameras"
+    config.find("description").text = "Dual Scorpion with two InnoMaker wrist cameras, a fixed C270 and 16 actuated joints."
     write_xml(config, model_dir / "model.config")
 
     world = ET.parse(stock / "worlds/scorpion.sdf")

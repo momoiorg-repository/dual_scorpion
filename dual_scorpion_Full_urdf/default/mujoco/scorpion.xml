@@ -437,7 +437,7 @@
     <light pos="1 -1 2" dir="-1 1 -2" directional="true" />
     <geom name="floor" type="plane" size="1 1 0.05" pos="0 0 -0.03" rgba="0.2 0.22 0.25 1" />
     <body name="base_link" pos="0 0 0">
-      <inertial pos="-0.00117771623477 -0.00146029484333 0.130378077239" mass="11.0637891353" fullinertia="0.401527599786 0.436504415911 0.0566803348046 -3.39122367397e-06 0.00151470708523 -0.000370593185649" />
+      <inertial pos="-0.000810273335486 -0.00156960370521 0.0656090256019" mass="8.74323014837" fullinertia="0.182227099797 0.21292535255 0.0515242610816 -8.40172466313e-07 0.000149282926834 2.24575164129e-05" />
       <geom name="base_link_visual" type="mesh" mesh="base_link_visual" group="2" contype="0" conaffinity="0" rgba="0.65 0.67 0.70 1" />
       <geom name="base_link_collision_0" type="mesh" mesh="base_link_collision_0" group="3" rgba="0.3 0.7 0.4 0.2" />
       <geom name="base_link_collision_1" type="mesh" mesh="base_link_collision_1" group="3" rgba="0.3 0.7 0.4 0.2" />

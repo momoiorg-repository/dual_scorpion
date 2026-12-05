@@ -3,9 +3,9 @@
   <!--CAD inertias; provisional effort and speed; angular limits uncalibrated.-->
   <link name="base_link">
     <inertial>
-      <origin xyz="-0.00117771623477 -0.00146029484333 0.130378077239" rpy="0 0 0" />
-      <mass value="11.0637891353" />
-      <inertia ixx="0.401527599786" iyy="0.436504415911" izz="0.0566803348046" ixy="-3.39122367397e-06" ixz="0.00151470708523" iyz="-0.000370593185649" />
+      <origin xyz="-0.000810273335486 -0.00156960370521 0.0656090256019" rpy="0 0 0" />
+      <mass value="8.74323014837" />
+      <inertia ixx="0.182227099797" iyy="0.21292535255" izz="0.0515242610816" ixy="-8.40172466313e-07" ixz="0.000149282926834" iyz="2.24575164129e-05" />
     </inertial>
     <visual name="base_link_visual">
       <geometry>

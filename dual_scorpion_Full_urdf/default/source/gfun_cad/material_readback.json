@@ -1,0 +1,46 @@
+{
+  "C270_indexed_perch": {
+    "material": "Printed PLA - solid mass estimate",
+    "mass_kg": 0.015103551067499565
+  },
+  "SGF_0265_Jaw_L": {
+    "material": "SGF-0265 die casting - assembly mass estimate",
+    "mass_kg": 0.007432648596395599
+  },
+  "C270_clip": {
+    "material": "C270 webcam - lumped 75 g",
+    "mass_kg": 0.01016209235547059
+  },
+  "C270_frame_mount": {
+    "material": "Printed PLA - solid mass estimate",
+    "mass_kg": 0.042922185169070336
+  },
+  "C270_clamp_cap": {
+    "material": "Printed PLA - solid mass estimate",
+    "mass_kg": 0.019062434006954933
+  },
+  "SGF_0265_M5_nut": {
+    "material": "SGF-0265 steel hardware - assembly mass estimate",
+    "mass_kg": 0.0008909662631935391
+  },
+  "SGF_0265_Jaw_R": {
+    "material": "SGF-0265 die casting - assembly mass estimate",
+    "mass_kg": 0.00744134216175714
+  },
+  "C270_housing": {
+    "material": "C270 webcam - lumped 75 g",
+    "mass_kg": 0.06483790764452939
+  },
+  "SGF_0004_vertical": {
+    "material": "SGF-0004 profile - nominal line mass",
+    "mass_kg": 0.1665
+  },
+  "SGF_0004_crossbar": {
+    "material": "SGF-0004 profile - nominal line mass",
+    "mass_kg": 0.11099999999999959
+  },
+  "SGF_0265_M5x12": {
+    "material": "SGF-0265 steel hardware - assembly mass estimate",
+    "mass_kg": 0.0032350429786537193
+  }
+}

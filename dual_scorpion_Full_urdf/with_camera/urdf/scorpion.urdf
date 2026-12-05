@@ -2,9 +2,9 @@
 <robot name="scorpion_wrist_cameras">
   <link name="base_link">
     <inertial>
-      <origin xyz="-0.00117771623477 -0.00146029484333 0.130378077239" rpy="0 0 0" />
-      <mass value="11.0637891353" />
-      <inertia ixx="0.401527599786" iyy="0.436504415911" izz="0.0566803348046" ixy="-3.39122367397e-06" ixz="0.00151470708523" iyz="-0.000370593185649" />
+      <origin xyz="-0.000810273335486 -0.00156960370521 0.0656090256019" rpy="0 0 0" />
+      <mass value="8.74323014837" />
+      <inertia ixx="0.182227099797" iyy="0.21292535255" izz="0.0515242610816" ixy="-8.40172466313e-07" ixz="0.000149282926834" iyz="2.24575164129e-05" />
     </inertial>
     <visual name="base_link_visual">
       <geometry>
@@ -2742,6 +2742,110 @@
         <image>
           <width>1920</width>
           <height>1080</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.01</near>
+          <far>10</far>
+        </clip>
+      </camera>
+    </sensor>
+  </gazebo>
+  <link name="c270_link">
+    <visual name="C270_clamp_cap_visual">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_clamp_cap_visual.obj" />
+      </geometry>
+      <material name="C270_clamp_cap">
+        <color rgba="0.16 0.18 0.20 1" />
+      </material>
+    </visual>
+    <collision name="C270_clamp_cap_collision">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_clamp_cap_collision.obj" />
+      </geometry>
+    </collision>
+    <visual name="C270_clip_visual">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_clip_visual.obj" />
+      </geometry>
+      <material name="C270_clip">
+        <color rgba="0.16 0.18 0.20 1" />
+      </material>
+    </visual>
+    <collision name="C270_clip_collision">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_clip_collision.obj" />
+      </geometry>
+    </collision>
+    <visual name="C270_frame_mount_visual">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_frame_mount_visual.obj" />
+      </geometry>
+      <material name="C270_frame_mount">
+        <color rgba="0.16 0.18 0.20 1" />
+      </material>
+    </visual>
+    <collision name="C270_frame_mount_collision">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_frame_mount_collision.obj" />
+      </geometry>
+    </collision>
+    <visual name="C270_housing_visual">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_housing_visual.obj" />
+      </geometry>
+      <material name="C270_housing">
+        <color rgba="0.16 0.18 0.20 1" />
+      </material>
+    </visual>
+    <collision name="C270_housing_collision">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_housing_collision.obj" />
+      </geometry>
+    </collision>
+    <visual name="C270_indexed_perch_visual">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_indexed_perch_visual.obj" />
+      </geometry>
+      <material name="C270_indexed_perch">
+        <color rgba="0.16 0.18 0.20 1" />
+      </material>
+    </visual>
+    <collision name="C270_indexed_perch_collision">
+      <geometry>
+        <mesh filename="../../default/urdf/meshes/c270/C270_indexed_perch_collision.obj" />
+      </geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0.027222086557 -0.0202772257353 -0.028481028238" rpy="0 0 0" />
+      <mass value="0.152088170244" />
+      <inertia ixx="0.000175895590789" iyy="0.000478512217074" izz="0.000397368697247" ixy="7.19158993118e-05" ixz="0.000163421598943" iyz="-3.46661969581e-05" />
+    </inertial>
+  </link>
+  <link name="c270_optical_frame" />
+  <joint name="c270_mount" type="fixed">
+    <parent link="base_link" />
+    <child link="c270_link" />
+    <origin xyz="0 0.017 0.584" rpy="0 1.18962571863 1.57079632679" />
+  </joint>
+  <joint name="c270_optical_joint" type="fixed">
+    <parent link="c270_link" />
+    <child link="c270_optical_frame" />
+    <origin xyz="0 0 0" rpy="-1.57079632679 0 -1.57079632679" />
+  </joint>
+  <gazebo reference="c270_link">
+    <sensor type="camera" name="c270">
+      <pose>0 0 0 0 0 0</pose>
+      <always_on>true</always_on>
+      <update_rate>30</update_rate>
+      <topic>/scorpion/c270/image</topic>
+      <camera>
+        <optical_frame_id>c270_optical_frame</optical_frame_id>
+        <horizontal_fov>0.851875572102</horizontal_fov>
+        <image>
+          <width>1280</width>
+          <height>720</height>
           <format>R8G8B8</format>
         </image>
         <clip>

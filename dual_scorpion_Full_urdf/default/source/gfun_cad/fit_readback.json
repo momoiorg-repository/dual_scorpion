@@ -1,0 +1,57 @@
+{
+  "volumes_mm3": {
+    "SGF_0004_vertical": 60515.499087403055,
+    "SGF_0004_crossbar": 40343.66605826855,
+    "SGF_0265_Jaw_L": 3239.64725330208,
+    "SGF_0265_Jaw_R": 3243.4364927339802,
+    "SGF_0265_M5_nut": 133.5701739031859,
+    "SGF_0265_M5x12": 484.9849776513864,
+    "C270_clamp_cap": 15372.930650770106,
+    "C270_clip": 6557.605713919357,
+    "C270_frame_mount": 34614.66545892769,
+    "C270_housing": 41839.94976383504,
+    "C270_indexed_perch": 12180.283118951262,
+    "base": 949017.9795135625,
+    "Joint0_mount_R": 157742.26355200273,
+    "Joint0_mount_L": 157742.20104739905
+  },
+  "intersections_mm3": {
+    "SGF_0004_vertical / SGF_0004_crossbar": 118.75971600900363,
+    "SGF_0004_vertical / SGF_0265_Jaw_L": 59.95028751831535,
+    "SGF_0004_vertical / SGF_0265_Jaw_R": 59.91301444760853,
+    "SGF_0004_vertical / base": 5369.427006661334,
+    "SGF_0004_crossbar / SGF_0265_Jaw_L": 291.7794495358805,
+    "SGF_0004_crossbar / SGF_0265_Jaw_R": 290.85390447472855,
+    "SGF_0004_crossbar / SGF_0265_M5_nut": 10.153853867584427,
+    "SGF_0004_crossbar / SGF_0265_M5x12": 12.514050595734114,
+    "SGF_0004_crossbar / Joint0_mount_R": 776.810967846615,
+    "SGF_0004_crossbar / Joint0_mount_L": 1717.8866402421108
+  },
+  "base_bodies": [
+    "base",
+    "Joint0_mount_R",
+    "joint0_motor_mount_R",
+    "Joint0_mount_L",
+    "joint0_motor_mount_L",
+    "joint0_motor_case_R",
+    "joint0_motor_case_L"
+  ],
+  "joints": [
+    "joint0_R",
+    "joint1_R",
+    "joint2_R",
+    "joint3_R",
+    "joint4_R",
+    "joint5_R",
+    "joint6_R",
+    "joint7_R",
+    "joint0_L",
+    "joint1_L",
+    "joint2_L",
+    "joint3_L",
+    "joint4_L",
+    "joint5_L",
+    "joint6_L",
+    "joint7_L"
+  ]
+}

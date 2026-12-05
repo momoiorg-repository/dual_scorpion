@@ -7,10 +7,40 @@
       "source": "Fusion STL ExportManager High; no additional visual simplification"
     },
     {
-      "body": "body",
-      "source_triangles": 2196,
-      "triangles": 2196,
-      "source": "Fusion STL ExportManager High; no additional visual simplification"
+      "body": "SGF_0004_crossbar",
+      "source_triangles": 756,
+      "triangles": 756,
+      "source": "Fusion v22 geometry, STL High"
+    },
+    {
+      "body": "SGF_0004_vertical",
+      "source_triangles": 756,
+      "triangles": 756,
+      "source": "Fusion v22 geometry, STL High"
+    },
+    {
+      "body": "SGF_0265_Jaw_L",
+      "source_triangles": 712,
+      "triangles": 712,
+      "source": "Fusion v22 geometry, STL High"
+    },
+    {
+      "body": "SGF_0265_Jaw_R",
+      "source_triangles": 498,
+      "triangles": 498,
+      "source": "Fusion v22 geometry, STL High"
+    },
+    {
+      "body": "SGF_0265_M5_nut",
+      "source_triangles": 348,
+      "triangles": 348,
+      "source": "Fusion v22 geometry, STL High"
+    },
+    {
+      "body": "SGF_0265_M5x12",
+      "source_triangles": 836,
+      "triangles": 836,
+      "source": "Fusion v22 geometry, STL High"
     },
     {
       "body": "Joint0_mount_R",

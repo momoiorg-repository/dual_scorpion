@@ -1,0 +1,162 @@
+[
+  {
+    "rotation_from_nominal_deg": -30,
+    "overlap_mm3": {
+      "C270_indexed_perch": {
+        "C270_frame_mount": 82.4973,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_clip": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_housing": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      }
+    }
+  },
+  {
+    "rotation_from_nominal_deg": -15,
+    "overlap_mm3": {
+      "C270_indexed_perch": {
+        "C270_frame_mount": 25.40794,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_clip": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_housing": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      }
+    }
+  },
+  {
+    "rotation_from_nominal_deg": 0,
+    "overlap_mm3": {
+      "C270_indexed_perch": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_clip": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_housing": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      }
+    }
+  },
+  {
+    "rotation_from_nominal_deg": 15,
+    "overlap_mm3": {
+      "C270_indexed_perch": {
+        "C270_frame_mount": 60.51415,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_clip": {
+        "C270_frame_mount": 0.04678,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_housing": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      }
+    }
+  },
+  {
+    "rotation_from_nominal_deg": 30,
+    "overlap_mm3": {
+      "C270_indexed_perch": {
+        "C270_frame_mount": 323.63416,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_clip": {
+        "C270_frame_mount": 235.19595,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      },
+      "C270_housing": {
+        "C270_frame_mount": 0.0,
+        "C270_clamp_cap": 0.0,
+        "SGF_0004_vertical": 0.0,
+        "SGF_0004_crossbar": 0.0,
+        "base": 0.0,
+        "Joint0_mount_R": 0.0,
+        "Joint0_mount_L": 0.0
+      }
+    }
+  }
+]

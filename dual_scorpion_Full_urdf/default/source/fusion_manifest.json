@@ -80,37 +80,154 @@
           "simulation_mass_kg": 7.44981461096835
         },
         {
-          "name": "body",
-          "mesh": "body.stl",
+          "name": "SGF_0004_crossbar",
+          "mesh": "gfun_cad/SGF_0004_crossbar.stl",
           "mesh_export_unit": "mm",
-          "material": "鋼",
-          "density_kg_m3": 7849.999999999999,
-          "mass_kg": 2.6170589868849974,
-          "volume_m3": 0.00033338331043121933,
+          "volume_m3": 4.0343649855945975e-05,
+          "material": "aluminium",
+          "simulation_mass_kg": 0.11099999999999959,
+          "mass_kg": 0.11099999999999959,
           "com_native_m": [
-            -0.002783870024710174,
-            -0.0011064425113790038,
-            0.36971263586232767
+            -0.010589431762695316,
+            -0.0015448703109452407,
+            0.46658609935097173
           ],
           "inertia_native_kg_cm2": [
             true,
-            4094.0973258741533,
-            4145.30735960998,
-            60.52107815992033,
-            -0.12532998519680913,
-            9.67536844870784,
-            31.8952041678262
+            241.8409049215266,
+            250.1934963566382,
+            8.54635062931437,
+            -0.018158821601365015,
+            0.8001054892739753,
+            5.4843786431543435
           ],
-          "principal_kg_cm2": [
+          "simulation_density_kg_m3": 2751.362367964832,
+          "mass_basis": "0.37 kg/m frame or fraction of 19 g connector assembly; internal mass distribution estimated"
+        },
+        {
+          "name": "SGF_0004_vertical",
+          "mesh": "gfun_cad/SGF_0004_vertical.stl",
+          "mesh_export_unit": "mm",
+          "volume_m3": 6.051549907648448e-05,
+          "material": "aluminium",
+          "simulation_mass_kg": 0.1665,
+          "mass_kg": 0.1665,
+          "com_native_m": [
+            -0.0008866550983288944,
+            -0.001546103137788872,
+            0.23088454651832588
+          ],
+          "inertia_native_kg_cm2": [
             true,
-            516.9283401014332,
-            567.9159362682967,
-            60.23026519158949
+            116.99936211219818,
+            116.99680795036201,
+            0.28786349964826496,
+            -0.0022812641997044707,
+            0.5943572508618438,
+            0.34085040889255425
           ],
-          "surface_deviation_m": 0.00028181529523267575,
-          "simulation_material": "Fusion CAD material",
-          "simulation_density_kg_m3": 7849.999999999999,
-          "simulation_mass_kg": 2.6170589868849974
+          "simulation_density_kg_m3": 2751.3612634932347,
+          "mass_basis": "0.37 kg/m frame or fraction of 19 g connector assembly; internal mass distribution estimated"
+        },
+        {
+          "name": "SGF_0265_Jaw_L",
+          "mesh": "gfun_cad/SGF_0265_Jaw_L.stl",
+          "mesh_export_unit": "mm",
+          "volume_m3": 3.238931566670214e-06,
+          "material": "aluminium",
+          "simulation_mass_kg": 0.007432648596395599,
+          "mass_kg": 0.007432648596395599,
+          "com_native_m": [
+            -0.0008894337329137349,
+            -0.005495110487716256,
+            0.4455675807291885
+          ],
+          "inertia_native_kg_cm2": [
+            true,
+            14.76430742576534,
+            14.763628360552232,
+            0.004674129106842785,
+            -0.00036327344205887963,
+            0.18243829459127547,
+            0.029455797363234403
+          ],
+          "simulation_density_kg_m3": 2294.784080306068,
+          "mass_basis": "0.37 kg/m frame or fraction of 19 g connector assembly; internal mass distribution estimated"
+        },
+        {
+          "name": "SGF_0265_Jaw_R",
+          "mesh": "gfun_cad/SGF_0265_Jaw_R.stl",
+          "mesh_export_unit": "mm",
+          "volume_m3": 3.2423612654215802e-06,
+          "material": "aluminium",
+          "simulation_mass_kg": 0.00744134216175714,
+          "mass_kg": 0.00744134216175714,
+          "com_native_m": [
+            -0.0008894337267544457,
+            0.0024030225175899742,
+            0.4455728964965049
+          ],
+          "inertia_native_kg_cm2": [
+            true,
+            14.780108666359315,
+            14.781244223026153,
+            0.0028611416260903655,
+            0.0001590460019520333,
+            -0.08013146604094662,
+            0.02949060183124818
+          ],
+          "simulation_density_kg_m3": 2295.037953085588,
+          "mass_basis": "0.37 kg/m frame or fraction of 19 g connector assembly; internal mass distribution estimated"
+        },
+        {
+          "name": "SGF_0265_M5_nut",
+          "mesh": "gfun_cad/SGF_0265_M5_nut.stl",
+          "mesh_export_unit": "mm",
+          "volume_m3": 1.336586344365779e-07,
+          "material": "steel",
+          "simulation_mass_kg": 0.0008909662631935391,
+          "mass_kg": 0.0008909662631935391,
+          "com_native_m": [
+            -0.0008894333642431201,
+            0.00545235300064087,
+            0.4503845593925646
+          ],
+          "inertia_native_kg_cm2": [
+            true,
+            1.807623857162414,
+            1.8074096023488495,
+            0.0003392399189294118,
+            4.3207450563087994e-05,
+            -0.021879062970492594,
+            0.003569095504603866
+          ],
+          "simulation_density_kg_m3": 6665.9835853426275,
+          "mass_basis": "0.37 kg/m frame or fraction of 19 g connector assembly; internal mass distribution estimated"
+        },
+        {
+          "name": "SGF_0265_M5x12",
+          "mesh": "gfun_cad/SGF_0265_M5x12.stl",
+          "mesh_export_unit": "mm",
+          "volume_m3": 4.842900635275401e-07,
+          "material": "steel",
+          "simulation_mass_kg": 0.0032350429786537193,
+          "mass_kg": 0.0032350429786537193,
+          "com_native_m": [
+            -0.0008894334214225487,
+            -0.004830571241026606,
+            0.4503845448014136
+          ],
+          "inertia_native_kg_cm2": [
+            true,
+            6.563808370389075,
+            6.562403351946843,
+            0.001670976410355823,
+            -0.0001389927000588306,
+            0.07038206833072229,
+            0.01295916377268564
+          ],
+          "simulation_density_kg_m3": 6679.969758392022,
+          "mass_basis": "0.37 kg/m frame or fraction of 19 g connector assembly; internal mass distribution estimated"
         },
         {
           "name": "Joint0_mount_R",
@@ -3304,23 +3421,14 @@
   "mesh_method": "Fusion native body STL ExportManager High, mm",
   "joint_frame_method": "Origin and signed rotation axis read from each existing as-built joint in the Fusion neutral pose",
   "crossbar": {
-    "body": "body",
-    "before_mm": 450,
-    "after_mm": 300,
-    "end_reduction_mm": 75,
+    "body": "SGF_0004_crossbar",
+    "length_mm": 300,
     "axis": "X",
-    "outer_diameter_mm": 19.4,
-    "before_bounds_mm": [
-      -235.58943340874717,
-      214.41056659125292
+    "section_mm": [
+      28,
+      28
     ],
-    "after_bounds_mm": [
-      -160.58943340874717,
-      139.41056659125292
-    ],
-    "shoulder_offset_mm": {
-      "joint0_R": -75,
-      "joint0_L": 75
-    }
-  }
+    "diagonal_mm": 29.4
+  },
+  "frame_revision": "scorpion v22, native fixed-frame readback in gfun_cad; articulated geometry retains its previous source"
 }
