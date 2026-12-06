@@ -2808,23 +2808,10 @@
         <mesh filename="../../meshes/c270/C270_housing_collision.obj" />
       </geometry>
     </collision>
-    <visual name="C270_indexed_perch_visual">
-      <geometry>
-        <mesh filename="../../meshes/c270/C270_indexed_perch_visual.obj" />
-      </geometry>
-      <material name="C270_indexed_perch">
-        <color rgba="0.16 0.18 0.20 1" />
-      </material>
-    </visual>
-    <collision name="C270_indexed_perch_collision">
-      <geometry>
-        <mesh filename="../../meshes/c270/C270_indexed_perch_collision.obj" />
-      </geometry>
-    </collision>
     <inertial>
-      <origin xyz="0.0173898997534 -0.0182147336126 -0.024138050048" rpy="0 0 0" />
-      <mass value="0.134057781067" />
-      <inertia ixx="0.000141028459614" iyy="0.000331723109173" izz="0.0002738040819" ixy="4.82989873311e-05" ixz="0.000116381757825" iyz="-2.45163835007e-05" />
+      <origin xyz="0.0211687229577 -0.0185814597694 -0.0205243692166" rpy="0 0 0" />
+      <mass value="0.1242695" />
+      <inertia ixx="0.000121949956572" iyy="0.000314733816894" izz="0.000275020935464" ixy="4.71730236699e-05" ixz="0.000126241125468" iyz="-2.51644625585e-05" />
     </inertial>
   </link>
   <link name="c270_optical_frame" />

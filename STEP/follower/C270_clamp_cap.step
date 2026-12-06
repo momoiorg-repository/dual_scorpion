@@ -10,7 +10,7 @@ FILE_DESCRIPTION(
 
 FILE_NAME(
 /* name */ 'C270_clamp_cap.step',
-/* time_stamp */ '2026-12-06T10:03:14+09:00',
+/* time_stamp */ '2026-12-06T10:34:22+09:00',
 /* author */ (''),
 /* organization */ (''),
 /* preprocessor_version */ 'ST-DEVELOPER v20.2',
@@ -944,7 +944,7 @@ SOLID_ANGLE_UNIT()
 #891=PRODUCT_DEFINITION_SHAPE('',$,#894);
 #892=SHAPE_REPRESENTATION('',(#546),#884);
 #893=PRODUCT_DEFINITION_CONTEXT('part definition',#898,'design');
-#894=PRODUCT_DEFINITION('2026-12-06-10-03-14-738','C270_clamp_cap',#895,
+#894=PRODUCT_DEFINITION('2026-12-06-10-34-22-538','C270_clamp_cap',#895,
 #893);
 #895=PRODUCT_DEFINITION_FORMATION('',$,#900);
 #896=PRODUCT_RELATED_PRODUCT_CATEGORY('C270_clamp_cap','C270_clamp_cap',
@@ -954,7 +954,7 @@ SOLID_ANGLE_UNIT()
 #898=APPLICATION_CONTEXT(
 'Core Data for Automotive Mechanical Design Process');
 #899=PRODUCT_CONTEXT('part definition',#898,'mechanical');
-#900=PRODUCT('2026-12-06-10-03-14-738','C270_clamp_cap',$,(#899));
+#900=PRODUCT('2026-12-06-10-34-22-538','C270_clamp_cap',$,(#899));
 #901=PRESENTATION_STYLE_ASSIGNMENT((#903));
 #902=PRESENTATION_STYLE_ASSIGNMENT((#904));
 #903=SURFACE_STYLE_USAGE(.BOTH.,#905);

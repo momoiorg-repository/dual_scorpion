@@ -12,7 +12,7 @@
   "adjacent_collision": false,
   "watertighten_disabled": true,
   "runtime_tested": true,
-  "source": "Original articulated model with Fusion v25 19 mm S-series fixed structure",
+  "source": "Original articulated model with Fusion v27 19 mm S-series fixed structure and fixed-angle C270 mount",
   "camera_variant": {
     "runtime_tested": true,
     "links": 23,

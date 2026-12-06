@@ -88,17 +88,17 @@
           "simulation_mass_kg": 0.09,
           "mass_kg": 0.09,
           "com_native_m": [
-            -0.0008893117275707446,
-            -0.0015477679615535365,
-            0.2191645460128784
+            -0.000889311727570747,
+            -0.0015477679615535354,
+            0.21916454601287838
           ],
           "inertia_native_kg_cm2": [
             true,
-            58.45133767356521,
+            58.45133767356522,
             58.44990223018637,
-            0.0666618040352634,
-            -0.001238649858275598,
-            0.30529427636444295,
+            0.06666180403526341,
+            -0.0012386498582755928,
+            0.3052942763644431,
             0.17541504093327406
           ],
           "simulation_density_kg_m3": 2679.199605200743,
@@ -108,25 +108,25 @@
           "name": "SGF_0045_crossbar",
           "mesh": "gfun_cad/SGF_0045_crossbar.stl",
           "mesh_export_unit": "mm",
-          "volume_m3": 2.239477908354734e-05,
+          "volume_m3": 2.2394779083547336e-05,
           "material": "aluminium",
           "simulation_mass_kg": 0.06,
           "mass_kg": 0.06,
           "com_native_m": [
-            -0.010589431762695311,
-            -0.00154752369899606,
-            0.4665844155891596
+            -0.010589431762695316,
+            -0.0015475236989960616,
+            0.46658441558915315
           ],
           "inertia_native_kg_cm2": [
             true,
-            130.66457634841387,
-            135.20915350757727,
+            130.66457634841404,
+            135.20915350757744,
             4.589986118904741,
-            -0.009832437967003567,
+            -0.009832437967003563,
             0.4332303647897703,
-            2.9645182982511096
+            2.964518298251098
           ],
-          "simulation_density_kg_m3": 2679.1958865126694,
+          "simulation_density_kg_m3": 2679.19588651267,
           "mass_basis": "0.20 kg/m S-series frame (SGF-0044/SGF-0045, GFF-400) or fraction of 19 g SGF-0265 connector assembly; internal mass distribution estimated"
         },
         {
@@ -3428,5 +3428,5 @@
     "inner_diameter_mm": 16.0,
     "series": "S"
   },
-  "frame_revision": "scorpion v25, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
+  "frame_revision": "scorpion v27, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
 }

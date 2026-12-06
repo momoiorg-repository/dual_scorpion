@@ -133,7 +133,7 @@ For the current setup, the CAD frame dimensions are:
 
 - Vertical upright frame (`SGF-0044`): **450 mm** (Ø19 mm S-series)
 - Upper crossbar (`SGF-0045`): **300 mm** (Ø19 mm S-series)
-- Optional frame-mounted Logicool C270 3D-printed parts (`C270_frame_mount.stl`, `C270_clamp_cap.stl`, `C270_indexed_perch.stl`) are in `dual_scorpion_3d_printer_parts/option/`.
+- Optional frame-mounted Logicool C270 3D-printed parts (`C270_frame_mount.stl`, `C270_clamp_cap.stl`) are in `dual_scorpion_3d_printer_parts/option/`.
 
 ### Notes
 

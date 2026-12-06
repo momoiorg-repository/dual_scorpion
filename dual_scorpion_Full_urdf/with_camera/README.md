@@ -2,7 +2,7 @@
 
 Both wrists carry the integrated SO-101 mount and an InnoMaker U20CAM-1080P-S1 model. The model includes the right and left gripper servos, `r_link_8` and `l_link_8`, and the 16 original movable joints `joint0_R` through `joint7_R` and `joint0_L` through `joint7_L`. Each camera has a mechanical link and a ROS optical frame. The nominal camera settings are 1920 × 1080, 106° horizontal field of view, and 30 Hz for the Gazebo publishers.
 
-The fixed Logicool `c270` provides the overhead view at 1280 × 720 and a nominal 48.81° horizontal FOV. It uses `c270_optical_frame` and the [indexed mount fit study](../default/source/gfun_cad/README.md).
+The fixed Logicool `c270` provides the overhead view at 1280 × 720 and a nominal 48.81° horizontal FOV. It uses `c270_optical_frame` and the [fixed-angle mount fit study](../default/source/gfun_cad/README.md).
 
 Open the standard robot from [default/](../default/README.md). Its meshes and USD layers are also used by the camera configuration. Keep both folders together when copying or mounting the simulation models. For a Git clone with LFS pointers, run `git lfs pull` before loading either configuration.
 

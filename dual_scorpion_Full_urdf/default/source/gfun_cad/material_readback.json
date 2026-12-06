@@ -1,8 +1,4 @@
 {
-  "C270_indexed_perch": {
-    "material": "Printed PLA - solid mass estimate",
-    "mass_kg": 0.015103551067499565
-  },
   "SGF_0265_Jaw_L": {
     "material": "SGF-0265 die casting - assembly mass estimate",
     "mass_kg": 0.00738807
@@ -13,7 +9,7 @@
   },
   "C270_frame_mount": {
     "material": "Printed PLA - solid mass estimate",
-    "mass_kg": 0.03392687
+    "mass_kg": 0.03924214
   },
   "C270_clamp_cap": {
     "material": "Printed PLA - solid mass estimate",
