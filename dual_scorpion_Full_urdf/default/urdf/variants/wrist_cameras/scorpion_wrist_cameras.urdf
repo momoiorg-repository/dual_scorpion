@@ -2795,6 +2795,19 @@
         <mesh filename="../../meshes/c270/C270_frame_mount_collision.obj" />
       </geometry>
     </collision>
+    <visual name="C270_head_cap_visual">
+      <geometry>
+        <mesh filename="../../meshes/c270/C270_head_cap_visual.obj" />
+      </geometry>
+      <material name="C270_head_cap">
+        <color rgba="0.16 0.18 0.20 1" />
+      </material>
+    </visual>
+    <collision name="C270_head_cap_collision">
+      <geometry>
+        <mesh filename="../../meshes/c270/C270_head_cap_collision.obj" />
+      </geometry>
+    </collision>
     <visual name="C270_housing_visual">
       <geometry>
         <mesh filename="../../meshes/c270/C270_housing_visual.obj" />
@@ -2809,9 +2822,9 @@
       </geometry>
     </collision>
     <inertial>
-      <origin xyz="0.0211687229577 -0.0185814597694 -0.0205243692166" rpy="0 0 0" />
-      <mass value="0.1242695" />
-      <inertia ixx="0.000121949956572" iyy="0.000314733816894" izz="0.000275020935464" ixy="4.71730236699e-05" ixz="0.000126241125468" iyz="-2.51644625585e-05" />
+      <origin xyz="0.0141431273051 -0.0165756790513 -0.0161753238574" rpy="0 0 0" />
+      <mass value="0.17498755" />
+      <inertia ixx="0.000215839376929" iyy="0.000382874229109" izz="0.000387155910301" ixy="4.90273299894e-05" ixz="0.000153452604735" iyz="-2.58271749917e-05" />
     </inertial>
   </link>
   <link name="c270_optical_frame" />

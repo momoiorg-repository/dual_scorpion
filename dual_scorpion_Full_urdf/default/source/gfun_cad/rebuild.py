@@ -154,13 +154,13 @@ def main():
         r for r in report["visuals"] if r["body"] != "body" and not r["body"].startswith("SGF")
     ]
     report["visuals"][1:1] = [
-        dict(body=n, source_triangles=len(m.faces), triangles=len(m.faces), source="Fusion v27 geometry, STL High")
+        dict(body=n, source_triangles=len(m.faces), triangles=len(m.faces), source="Fusion v28 geometry, STL High")
         for n, m in frame.items()
     ]
     save(report_path, report)
     manifest["links"][0]["bodies"] = fixed[:1] + records + fixed[1:]
     manifest["frame_revision"] = (
-        "scorpion v27, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
+        "scorpion v28, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
     )
     manifest["crossbar"] = dict(
         body="SGF_0045_crossbar", length_mm=300, axis="X", outer_diameter_mm=19.0, inner_diameter_mm=16.0, series="S"

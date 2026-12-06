@@ -1544,10 +1544,10 @@ over "Scorpion"
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
     )
     {
-        point3f physics:centerOfMass = (0.021168724, -0.01858146, -0.02052437)
-        float3 physics:diagonalInertia = (0.00004043963, 0.00032508152, 0.00034618354)
-        float physics:mass = 0.1242695
-        quatf physics:principalAxes = (0.9618341, -0.051800378, 0.2546455, -0.085717924)
+        point3f physics:centerOfMass = (0.014143127, -0.01657568, -0.016175324)
+        float3 physics:diagonalInertia = (0.00011434434, 0.00039421042, 0.00047731475)
+        float physics:mass = 0.17498755
+        quatf physics:principalAxes = (0.95967674, -0.041107178, 0.2617198, -0.09398645)
         bool physics:rigidBodyEnabled = 1
         quatf xformOp:orient = (0.58566356, -0.39622995, 0.39622995, 0.58566356)
         double3 xformOp:translate = (0, 0.017, 0.584)
@@ -1577,6 +1577,17 @@ over "Scorpion"
 
         def Mesh "C270_frame_mount_visual" (
             prepend references = @wrist_geometry.usdc@</WristGeometry/C270_frame_mount_visual>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.16, 0.18, 0.2)]
+            float[] primvars:displayOpacity = [1]
+            quatf xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Mesh "C270_head_cap_visual" (
+            prepend references = @wrist_geometry.usdc@</WristGeometry/C270_head_cap_visual>
         )
         {
             color3f[] primvars:displayColor = [(0.16, 0.18, 0.2)]
@@ -1626,6 +1637,19 @@ over "Scorpion"
         def Mesh "C270_frame_mount_collision" (
             prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
             prepend references = @wrist_geometry.usdc@</WristGeometry/C270_frame_mount_collision>
+        )
+        {
+            uniform token physics:approximation = "convexHull"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            quatf xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Mesh "C270_head_cap_collision" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+            prepend references = @wrist_geometry.usdc@</WristGeometry/C270_head_cap_collision>
         )
         {
             uniform token physics:approximation = "convexHull"
