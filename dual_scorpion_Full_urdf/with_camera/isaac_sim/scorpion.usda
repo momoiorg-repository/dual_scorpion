@@ -1544,10 +1544,10 @@ over "Scorpion"
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
     )
     {
-        point3f physics:centerOfMass = (0.010274104, 0.017201921, -0.0129589)
-        float3 physics:diagonalInertia = (0.00003473276, 0.000203041, 0.00022474413)
-        float physics:mass = 0.11026267
-        quatf physics:principalAxes = (0.9645315, -0.0011198181, 0.26395974, -0.0017269506)
+        point3f physics:centerOfMass = (0.009873118, 0.017180452, -0.015178209)
+        float3 physics:diagonalInertia = (0.00003949339, 0.0002274875, 0.00024533787)
+        float physics:mass = 0.12303146
+        quatf physics:principalAxes = (0.96481866, -0.00006311945, 0.26290962, -0.0018577748)
         bool physics:rigidBodyEnabled = 1
         quatf xformOp:orient = (0.58566356, -0.39622995, 0.39622995, 0.58566356)
         double3 xformOp:translate = (0.017, 0.017, 0.584)
