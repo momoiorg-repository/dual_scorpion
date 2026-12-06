@@ -1,4 +1,4 @@
-# Dual Scorpion with wrist cameras
+# Dual Scorpion camera descriptions
 
 The camera configuration lives in this directory and shares the original arm meshes in [`urdf/meshes`](../../meshes). Keep the `dual_scorpion_Full_urdf` directory together when copying the models. The original entry points for LeLab, ROS 2, MuJoCo and Genesis remain at their established paths.
 
@@ -6,7 +6,7 @@ The camera configuration lives in this directory and shares the original arm mes
 
 - [scorpion_wrist_cameras.urdf](scorpion_wrist_cameras.urdf) uses relative paths for general URDF loaders, including Genesis. The LeLab static model endpoint also serves it at `/scorpion-urdf/variants/wrist_cameras/scorpion_wrist_cameras.urdf`. LeLab's built-in Scorpion selector continues to load the original model.
 - [scorpion_wrist_cameras_ros.urdf](scorpion_wrist_cameras_ros.urdf) uses `package://scorpion_description/` paths. Once the [`urdf` ROS 2 package](../../README.md) is built, open it with `ros2 launch scorpion_description display_wrist_cameras.launch.py`. The Gazebo sensor definitions are included for consumers of the ROS 2 description.
-- [scorpion_wrist_cameras_mujoco.urdf](scorpion_wrist_cameras_mujoco.urdf) uses MuJoCo compiler settings and the existing base OBJ. [run_mujoco.py](run_mujoco.py) adds both lens views and applies the exclusions from the matching [SRDF](scorpion_wrist_cameras.srdf).
+- [scorpion_wrist_cameras_mujoco.urdf](scorpion_wrist_cameras_mujoco.urdf) uses MuJoCo compiler settings and the existing base OBJ. [run_mujoco.py](run_mujoco.py) adds all three camera views and applies the exclusions from the matching [SRDF](scorpion_wrist_cameras.srdf).
 
 Run the MuJoCo viewer from this directory on macOS.
 
@@ -14,9 +14,11 @@ Run the MuJoCo viewer from this directory on macOS.
 uv run --no-project --with 'mujoco==4.0.1' mjpython run_mujoco.py
 ```
 
-Use the camera selector for `l_wrist_camera` or `r_wrist_camera`. Press `O` for the 30° open view or `N` for the neutral pose. To check the model without a viewer, run `uv run --no-project --with 'mujoco==4.0.1' python run_mujoco.py --headless`.
+Use the camera selector for `l_wrist_camera`, `r_wrist_camera` or `c270`. Press `O` for the 30° open view or `N` for the neutral pose. To check the model without a viewer, run `uv run --no-project --with 'mujoco==4.0.1' python run_mujoco.py --headless`.
 
 Edit the general URDF to update the shared configuration, then run `uv run --no-project python export_variants.py`. Use `--check` to detect outdated generated files.
+
+The fixed C270 camera uses `c270_link` and `c270_optical_frame`. See the [Fusion fit study](../../../source/gfun_cad/README.md) for the model geometry and nominal optics.
 
 ## Geometry and verification
 

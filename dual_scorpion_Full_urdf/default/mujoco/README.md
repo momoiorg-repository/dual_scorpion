@@ -1,11 +1,29 @@
 # MuJoCo
 
-Python 環境に `mujoco` と `numpy` を用意し、このフォルダーで実行します。
+This folder contains a self-contained MJCF model and run script for Dual Scorpion.
+
+## Setup
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install "mujoco==3.16.0" numpy
+```
+
+## Run
+
+From this folder:
 
 ```sh
 python run.py
-python run.py --pose fusion_current
 python run.py --headless --steps 1000
 ```
 
-`scorpion.xml` は衝突形状、親子リンク間の衝突除外、仮の位置制御器、中立姿勢とFusion表示姿勢のキーフレームを含みます。
+The viewer starts from the neutral pose. The headless run executes the requested
+number of simulation steps.
+
+## Notes
+
+The model is fixed at the base and has 16 actuated joints. Collision is enabled
+for non-adjacent links. Joint limits, damping, controller gains, and force limits
+are provisional values and should be replaced for a specific robot setup.

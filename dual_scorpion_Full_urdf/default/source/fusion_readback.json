@@ -1,10 +1,18 @@
 {
-  "document": "scorpion v13",
-  "version": 13,
+  "document": "scorpion v29",
+  "version": 29,
   "modified": false,
   "file_id": "urn:adsk.wipprod:dm.lineage:PEVI5bvCTtWMlcWnoctxng",
   "healthy_as_built_joints": 16,
-  "native_body_stl_files": 70,
   "crossbar_mm": 300,
-  "shoulder_distance_mm": 329.8157098881637
+  "shoulder_distance_mm": 329.8157098881637,
+  "vertical_mm": 450,
+  "frame_profile": "G-Fun S-series 19 mm (SGF-0044 / SGF-0045 / SUS GFF-400)",
+  "connector": "SGF-0265 (S-series inner connector)",
+  "native_fixed_revision_stl_files": 8,
+  "baseline_body_stl_files": 70,
+  "baseline_body_stl_version": 13,
+  "protected_occurrences_checked": 36,
+  "fit_report": "gfun_cad/fit_readback.json",
+  "frame_fit_status": "radial bore fit verified on unmodified base (0.000 mm3); axial blind-pocket depth overlaps remain on unmodified base (874.49 mm3) and Joint0_mount_L (1581.41 mm3), plus 1.72 mm3 key-edge touch on Joint0_mount_R"
 }

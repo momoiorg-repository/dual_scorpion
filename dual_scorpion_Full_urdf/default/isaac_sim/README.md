@@ -1,11 +1,25 @@
-# Isaac Sim / OpenUSD
+# Isaac Sim
 
-`scorpion.usd` は中立姿勢、`scorpion_current_pose.usda` は Fusion の表示姿勢です。`scorpion.usda` は読みやすいテキスト形式の元ステージです。
+This folder contains OpenUSD assets and a run script for Isaac Sim.
 
-Isaac Sim の `python.sh` から `run.py` を実行できます。例えば、インストール先に応じて次のように実行します。
+## Files
+
+- `scorpion.usd` is the default binary USD stage.
+- `scorpion.usda` is the editable ASCII USD stage.
+- `scorpion_current_pose.usda` applies an alternative captured pose.
+
+## Run
+
+From this folder, use Isaac Sim's bundled Python:
 
 ```sh
-<Isaac-Simのディレクトリ>/python.sh /Users/syun/open_pj/scorpion_ver_parts/for_sim/isaac_sim/run.py --pose fusion_current
+<ISAAC_SIM_ROOT>/python.sh run.py
+<ISAAC_SIM_ROOT>/python.sh run.py --headless --steps 1000
 ```
 
-`--headless --steps 1000` も指定できます。OpenUSD でステージ構造を検査していますが、Isaac Sim / PhysX 自体での起動検証は `source/validation.json` の記載を確認してください。
+The default pose is neutral. The `scorpion_current_pose.usda` overlay is optional.
+
+## Notes
+
+The asset set has been checked with OpenUSD. Isaac Sim and PhysX runtime behavior
+has not been verified yet.
