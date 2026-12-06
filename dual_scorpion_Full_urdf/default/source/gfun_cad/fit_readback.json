@@ -1,7 +1,8 @@
 {
-  "fusion_version": 29,
+  "fusion_version": 30,
   "frame_series": "G-Fun S-series 19 mm (SGF-0044 450 mm vertical, SGF-0045 300 mm crossbar, SUS GFF-400 profile)",
-  "c270_mount_type": "1-piece center screwless snap-on dual C-jaw clamp + direct C270 hinge clevis (accepts C270 original removed pin/screw or 1x M3x20 bolt) locked at 68.16 deg",
+  "c270_model": "Photo-calibrated Logicool C270 head (72.91 x 31.91 x 20.3 mm, X=0 centered, lens @ X=+17.0 mm, 7.6 mm rear hinge barrel @ X=0, -X=-22.5 mm USB exit)",
+  "c270_mount_type": "1-piece center screwless snap-on dual C-jaw clamp + centered 8.4 mm hinge clevis (accepts C270 original removed pin/screw or 1x M3x20 bolt) locked at 68.16 deg",
   "volumes_mm3": {
     "SGF_0044_vertical": 33576.8746,
     "SGF_0045_crossbar": 22384.583,
@@ -9,8 +10,8 @@
     "SGF_0265_Jaw_R": 3224.0076,
     "SGF_0265_M5_nut": 133.5702,
     "SGF_0265_M5x12": 484.985,
-    "C270_frame_mount": 30713.5549,
-    "C270_housing": 41839.9498,
+    "C270_frame_mount": 28437.6371,
+    "C270_housing": 35492.601,
     "base": 949017.9795,
     "Joint0_mount_R": 157742.2636,
     "Joint0_mount_L": 157742.201

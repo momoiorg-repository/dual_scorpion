@@ -211,6 +211,6 @@ over "Scorpion"
     over "c270_link"
     {
         quatf xformOp:orient = (0.58566356, -0.39622995, 0.39622995, 0.58566356)
-        double3 xformOp:translate = (0, 0.017, 0.584)
+        double3 xformOp:translate = (0.017, 0.017, 0.584)
     }
 }

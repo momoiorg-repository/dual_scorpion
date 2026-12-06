@@ -3428,5 +3428,5 @@
     "inner_diameter_mm": 16.0,
     "series": "S"
   },
-  "frame_revision": "scorpion v29, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
+  "frame_revision": "scorpion v30, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
 }
