@@ -7236,58 +7236,22 @@
     <link name="c270_link">
       <pose relative_to="base_link">0 0.017 0.584 0 1.18962571863 1.57079632679</pose>
       <inertial>
-        <pose>0.0141431273051 -0.0165756790513 -0.0161753238574 0 0 0</pose>
-        <mass>0.17498755</mass>
+        <pose>0.00909373915977 -0.0106066760277 -0.0142839903358 0 0 0</pose>
+        <mass>0.11308481</mass>
         <inertia>
-          <ixx>0.000215839376929</ixx>
-          <iyy>0.000382874229109</iyy>
-          <izz>0.000387155910301</izz>
-          <ixy>4.90273299894e-05</ixy>
-          <ixz>0.000153452604735</ixz>
-          <iyz>-2.58271749917e-05</iyz>
+          <ixx>9.43633581535e-05</ixx>
+          <iyy>0.000210578082618</iyy>
+          <izz>0.000189650115463</izz>
+          <ixy>-1.90490427902e-05</ixy>
+          <ixz>8.35548162448e-05</ixz>
+          <iyz>1.04269398755e-05</iyz>
         </inertia>
       </inertial>
-      <visual name="C270_clamp_cap_visual">
-        <pose>0 0 0 0 0 0</pose>
-        <geometry>
-          <mesh>
-            <uri>model://urdf/meshes/c270/C270_clamp_cap_visual.obj</uri>
-          </mesh>
-        </geometry>
-        <material>
-          <ambient>0.16 0.18 0.20 1</ambient>
-          <diffuse>0.16 0.18 0.20 1</diffuse>
-        </material>
-      </visual>
-      <visual name="C270_clip_visual">
-        <pose>0 0 0 0 0 0</pose>
-        <geometry>
-          <mesh>
-            <uri>model://urdf/meshes/c270/C270_clip_visual.obj</uri>
-          </mesh>
-        </geometry>
-        <material>
-          <ambient>0.16 0.18 0.20 1</ambient>
-          <diffuse>0.16 0.18 0.20 1</diffuse>
-        </material>
-      </visual>
       <visual name="C270_frame_mount_visual">
         <pose>0 0 0 0 0 0</pose>
         <geometry>
           <mesh>
             <uri>model://urdf/meshes/c270/C270_frame_mount_visual.obj</uri>
-          </mesh>
-        </geometry>
-        <material>
-          <ambient>0.16 0.18 0.20 1</ambient>
-          <diffuse>0.16 0.18 0.20 1</diffuse>
-        </material>
-      </visual>
-      <visual name="C270_head_cap_visual">
-        <pose>0 0 0 0 0 0</pose>
-        <geometry>
-          <mesh>
-            <uri>model://urdf/meshes/c270/C270_head_cap_visual.obj</uri>
           </mesh>
         </geometry>
         <material>
@@ -7307,59 +7271,11 @@
           <diffuse>0.16 0.18 0.20 1</diffuse>
         </material>
       </visual>
-      <collision name="C270_clamp_cap_collision">
-        <pose>0 0 0 0 0 0</pose>
-        <geometry>
-          <mesh>
-            <uri>model://urdf/meshes/c270/C270_clamp_cap_collision.obj</uri>
-          </mesh>
-        </geometry>
-        <surface>
-          <friction>
-            <ode>
-              <mu>0.6</mu>
-              <mu2>0.6</mu2>
-            </ode>
-          </friction>
-        </surface>
-      </collision>
-      <collision name="C270_clip_collision">
-        <pose>0 0 0 0 0 0</pose>
-        <geometry>
-          <mesh>
-            <uri>model://urdf/meshes/c270/C270_clip_collision.obj</uri>
-          </mesh>
-        </geometry>
-        <surface>
-          <friction>
-            <ode>
-              <mu>0.6</mu>
-              <mu2>0.6</mu2>
-            </ode>
-          </friction>
-        </surface>
-      </collision>
       <collision name="C270_frame_mount_collision">
         <pose>0 0 0 0 0 0</pose>
         <geometry>
           <mesh>
             <uri>model://urdf/meshes/c270/C270_frame_mount_collision.obj</uri>
-          </mesh>
-        </geometry>
-        <surface>
-          <friction>
-            <ode>
-              <mu>0.6</mu>
-              <mu2>0.6</mu2>
-            </ode>
-          </friction>
-        </surface>
-      </collision>
-      <collision name="C270_head_cap_collision">
-        <pose>0 0 0 0 0 0</pose>
-        <geometry>
-          <mesh>
-            <uri>model://urdf/meshes/c270/C270_head_cap_collision.obj</uri>
           </mesh>
         </geometry>
         <surface>

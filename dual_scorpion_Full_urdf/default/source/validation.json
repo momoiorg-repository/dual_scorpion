@@ -1,5 +1,5 @@
 {
-  "source": "Fusion scorpion v28 for 19 mm S-series fixed structure (SGF-0044/SGF-0045, SGF-0265) and fixed-angle C270 direct-capsule cradle, original articulated source retained",
+  "source": "Fusion scorpion v29 for 19 mm S-series fixed structure (SGF-0044/SGF-0045, SGF-0265) and 1-piece center snap-on C270 hinge mount, original articulated source retained",
   "fusion_fit_status": "radial fit verified (0.000 mm3 in base); axial blind-pocket depth overlaps recorded in gfun_cad/fit_readback.json because base and Joint0_mount_L/R are unmodified",
   "checks": {
     "dual_scorpion_Full_urdf/default/urdf/scorpion.urdf": {
@@ -21,25 +21,25 @@
       "original_joints_equal": true
     },
     "dual_scorpion_Full_urdf/with_camera/urdf/scorpion.urdf": {
-      "mesh_references": 461,
+      "mesh_references": 455,
       "links": 23,
       "movable_joints": 16,
       "original_joints_equal": true
     },
     "dual_scorpion_Full_urdf/with_camera/urdf/scorpion_ros.urdf": {
-      "mesh_references": 461,
+      "mesh_references": 455,
       "links": 23,
       "movable_joints": 16,
       "original_joints_equal": true
     },
     "dual_scorpion_Full_urdf/default/urdf/variants/wrist_cameras/scorpion_wrist_cameras.urdf": {
-      "mesh_references": 461,
+      "mesh_references": 455,
       "links": 23,
       "movable_joints": 16,
       "original_joints_equal": true
     },
     "Gazebo Jetty": {
-      "resolved_mesh_references": 461,
+      "resolved_mesh_references": 455,
       "sensor_rate_hz": 30,
       "hfov_deg": 48.80887495173706,
       "vfov_deg": 28.634111477298905,
@@ -79,7 +79,7 @@
       "runtime_tested": false
     },
     "Fusion": {
-      "version": 28,
+      "version": 29,
       "protected_components": 36,
       "verified_occurrences": 47,
       "original_joints_equal": true,
@@ -127,10 +127,7 @@
   },
   "genesis": "genesis_validation.json",
   "reimported_step_valid_solids": {
-    "C270_clamp_cap": 1,
-    "C270_clip": 1,
     "C270_frame_mount": 1,
-    "C270_head_cap": 1,
     "C270_housing": 1,
     "body": 6
   },

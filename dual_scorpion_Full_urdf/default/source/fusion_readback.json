@@ -1,6 +1,6 @@
 {
-  "document": "scorpion v28",
-  "version": 28,
+  "document": "scorpion v29",
+  "version": 29,
   "modified": false,
   "file_id": "urn:adsk.wipprod:dm.lineage:PEVI5bvCTtWMlcWnoctxng",
   "healthy_as_built_joints": 16,
@@ -9,7 +9,7 @@
   "vertical_mm": 450,
   "frame_profile": "G-Fun S-series 19 mm (SGF-0044 / SGF-0045 / SUS GFF-400)",
   "connector": "SGF-0265 (S-series inner connector)",
-  "native_fixed_revision_stl_files": 11,
+  "native_fixed_revision_stl_files": 8,
   "baseline_body_stl_files": 70,
   "baseline_body_stl_version": 13,
   "protected_occurrences_checked": 36,

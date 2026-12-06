@@ -1,32 +1,12 @@
 {
   "C270_frame_mount": {
     "size_mm": [
-      93.0,
-      43.40691566467285,
-      142.7772216796875
+      48.39999961853027,
+      30.887577056884766,
+      147.80563354492188
     ],
     "single_closed_shell": true,
     "nonmanifold_edges": 0,
-    "volume_mm3": 59027.24505048186
-  },
-  "C270_clamp_cap": {
-    "size_mm": [
-      24.0,
-      36.0,
-      13.75
-    ],
-    "single_closed_shell": true,
-    "nonmanifold_edges": 0,
-    "volume_mm3": 8089.725211433893
-  },
-  "C270_head_cap": {
-    "size_mm": [
-      93.0,
-      20.366329193115234,
-      29.43280029296875
-    ],
-    "single_closed_shell": true,
-    "nonmanifold_edges": 0,
-    "volume_mm3": 13534.536056669045
+    "volume_mm3": 30761.274973927295
   }
 }

@@ -456,15 +456,9 @@
     <mesh name="tpu_hex_gripp_link7_L_5" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_5.obj" />
     <mesh name="tpu_hex_gripp_link7_L_6" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_6.obj" />
     <mesh name="tpu_hex_gripp_link7_L_7" file="../../default/urdf/meshes/collision/tpu_hex_gripp_link7_L_7.obj" />
-    <mesh name="C270_clamp_cap_visual" file="../../default/urdf/meshes/c270/C270_clamp_cap_visual.obj" />
-    <mesh name="C270_clip_visual" file="../../default/urdf/meshes/c270/C270_clip_visual.obj" />
     <mesh name="C270_frame_mount_visual" file="../../default/urdf/meshes/c270/C270_frame_mount_visual.obj" />
-    <mesh name="C270_head_cap_visual" file="../../default/urdf/meshes/c270/C270_head_cap_visual.obj" />
     <mesh name="C270_housing_visual" file="../../default/urdf/meshes/c270/C270_housing_visual.obj" />
-    <mesh name="C270_clamp_cap_collision" file="../../default/urdf/meshes/c270/C270_clamp_cap_collision.obj" />
-    <mesh name="C270_clip_collision" file="../../default/urdf/meshes/c270/C270_clip_collision.obj" />
     <mesh name="C270_frame_mount_collision" file="../../default/urdf/meshes/c270/C270_frame_mount_collision.obj" />
-    <mesh name="C270_head_cap_collision" file="../../default/urdf/meshes/c270/C270_head_cap_collision.obj" />
     <mesh name="C270_housing_collision" file="../../default/urdf/meshes/c270/C270_housing_collision.obj" />
   </asset>
   <worldbody>
@@ -1012,16 +1006,10 @@
         </body>
       </body>
       <body name="c270_link" pos="0 0.017 0.584" euler="0 1.18962571863 1.57079632679">
-        <inertial pos="0.0141431273051 -0.0165756790513 -0.0161753238574" mass="0.17498755" fullinertia="0.000215839376929 0.000382874229109 0.000387155910301 4.90273299894e-05 0.000153452604735 -2.58271749917e-05" />
-        <geom name="C270_clamp_cap_visual" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_clamp_cap_visual" group="2" contype="0" conaffinity="0" rgba="0.16 0.18 0.20 1" />
-        <geom name="C270_clip_visual" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_clip_visual" group="2" contype="0" conaffinity="0" rgba="0.16 0.18 0.20 1" />
+        <inertial pos="0.00909373915977 -0.0106066760277 -0.0142839903358" mass="0.11308481" fullinertia="9.43633581535e-05 0.000210578082618 0.000189650115463 -1.90490427902e-05 8.35548162448e-05 1.04269398755e-05" />
         <geom name="C270_frame_mount_visual" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_frame_mount_visual" group="2" contype="0" conaffinity="0" rgba="0.16 0.18 0.20 1" />
-        <geom name="C270_head_cap_visual" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_head_cap_visual" group="2" contype="0" conaffinity="0" rgba="0.16 0.18 0.20 1" />
         <geom name="C270_housing_visual" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_housing_visual" group="2" contype="0" conaffinity="0" rgba="0.16 0.18 0.20 1" />
-        <geom name="C270_clamp_cap_collision" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_clamp_cap_collision" group="3" rgba="0.3 0.7 0.4 0.2" />
-        <geom name="C270_clip_collision" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_clip_collision" group="3" rgba="0.3 0.7 0.4 0.2" />
         <geom name="C270_frame_mount_collision" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_frame_mount_collision" group="3" rgba="0.3 0.7 0.4 0.2" />
-        <geom name="C270_head_cap_collision" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_head_cap_collision" group="3" rgba="0.3 0.7 0.4 0.2" />
         <geom name="C270_housing_collision" pos="0 0 0" euler="0 0 0" type="mesh" mesh="C270_housing_collision" group="3" rgba="0.3 0.7 0.4 0.2" />
         <body name="c270_optical_frame" pos="0 0 0" euler="-1.57079632679 0 -1.57079632679">
           <camera name="c270" quat="0 1 0 0" fovy="28.6341114773" resolution="1280 720" />

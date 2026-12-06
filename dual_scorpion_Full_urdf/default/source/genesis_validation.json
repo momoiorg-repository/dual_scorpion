@@ -12,7 +12,7 @@
   "adjacent_collision": false,
   "watertighten_disabled": true,
   "runtime_tested": true,
-  "source": "Original articulated model with Fusion v28 19 mm S-series fixed structure and fixed-angle direct-capsule C270 cradle",
+  "source": "Original articulated model with Fusion v29 19 mm S-series fixed structure and 1-piece center snap-on C270 hinge mount",
   "camera_variant": {
     "runtime_tested": true,
     "links": 23,
