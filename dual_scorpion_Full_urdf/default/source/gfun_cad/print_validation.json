@@ -1,0 +1,12 @@
+{
+  "C270_frame_mount": {
+    "size_mm": [
+      48.39999961853027,
+      30.887577056884766,
+      147.80563354492188
+    ],
+    "single_closed_shell": true,
+    "nonmanifold_edges": 0,
+    "volume_mm3": 30761.274973927295
+  }
+}
