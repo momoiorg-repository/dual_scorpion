@@ -273,5 +273,15 @@
     "joint7_R",
     "joint7_R_miss",
     "joint8_EE_R"
-  ]
+  ],
+  "fixed_structure_revision": {
+    "fusion_version": 22,
+    "protected_comparisons": {
+      "version": 22,
+      "protected_occurrences": 36,
+      "original_joints_equal": true,
+      "original_body_topology_volumes_equal": true
+    },
+    "max_transform_element_delta": 0.0
+  }
 }

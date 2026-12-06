@@ -30,7 +30,7 @@ def load_model() -> mujoco.MjModel:
         vfov = math.degrees(2 * math.atan(math.tan(hfov / 2) * height / width))
         frame = spec.body(camera.findtext("optical_frame_id"))
         # REP-103 looks along +Z. MuJoCo looks along -Z with +Y up.
-        frame.add_camera(name=sensor.attrib["name"], quat=(0, 1, 0, 0), fovy=vfov)
+        frame.add_camera(name=sensor.attrib["name"], quat=(0, 1, 0, 0), fovy=vfov, resolution=(width, height))
     return spec.compile()
 
 
@@ -49,7 +49,7 @@ def main() -> None:
             mujoco.mj_step(model, data)
             if not (np.isfinite(data.qpos).all() and np.isfinite(data.qvel).all()):
                 raise RuntimeError(f"Non-finite joint state at {data.time:.4f} seconds")
-        print(f"MuJoCo {mujoco.__version__} loaded {model.nv} DOF and {model.ncam} wrist cameras")
+        print(f"MuJoCo {mujoco.__version__} loaded {model.nv} DOF and {model.ncam} cameras")
         print(f"Completed {args.steps} simulation steps with finite joint positions and velocities")
         return
 
