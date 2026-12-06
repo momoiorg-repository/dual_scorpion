@@ -1,0 +1,59 @@
+{
+  "fusion_version": 29,
+  "frame_series": "G-Fun S-series 19 mm (SGF-0044 450 mm vertical, SGF-0045 300 mm crossbar, SUS GFF-400 profile)",
+  "c270_mount_type": "1-piece center screwless snap-on dual C-jaw clamp + direct C270 hinge clevis (accepts C270 original removed pin/screw or 1x M3x20 bolt) locked at 68.16 deg",
+  "volumes_mm3": {
+    "SGF_0044_vertical": 33576.8746,
+    "SGF_0045_crossbar": 22384.583,
+    "SGF_0265_Jaw_L": 3220.2183,
+    "SGF_0265_Jaw_R": 3224.0076,
+    "SGF_0265_M5_nut": 133.5702,
+    "SGF_0265_M5x12": 484.985,
+    "C270_frame_mount": 30713.5549,
+    "C270_housing": 41839.9498,
+    "base": 949017.9795,
+    "Joint0_mount_R": 157742.2636,
+    "Joint0_mount_L": 157742.201
+  },
+  "intersections_mm3": {
+    "C270_frame_mount / C270_housing": 0.0,
+    "C270_frame_mount / SGF_0045_crossbar": 0.0,
+    "C270_frame_mount / SGF_0044_vertical": 0.0,
+    "C270_frame_mount / SGF_0265_Jaw_L": 0.0,
+    "C270_frame_mount / SGF_0265_Jaw_R": 0.0,
+    "C270_frame_mount / SGF_0265_M5_nut": 0.0,
+    "C270_frame_mount / SGF_0265_M5x12": 0.0,
+    "SGF_0044_vertical / base": 874.49125,
+    "SGF_0045_crossbar / Joint0_mount_R": 1.71996,
+    "SGF_0045_crossbar / Joint0_mount_L": 1581.40768,
+    "SGF_0044_vertical / SGF_0265_Jaw_L": 0.0,
+    "SGF_0045_crossbar / SGF_0265_Jaw_L": 0.0
+  },
+  "base_bodies": [
+    "base",
+    "Joint0_mount_R",
+    "joint0_motor_mount_R",
+    "Joint0_mount_L",
+    "joint0_motor_mount_L",
+    "joint0_motor_case_R",
+    "joint0_motor_case_L"
+  ],
+  "joints": [
+    "joint0_L",
+    "joint0_R",
+    "joint1_L",
+    "joint1_R",
+    "joint2_L",
+    "joint2_R",
+    "joint3_L",
+    "joint3_R",
+    "joint4_L",
+    "joint4_R",
+    "joint5_L",
+    "joint5_R",
+    "joint6_L",
+    "joint6_R",
+    "joint7_L",
+    "joint7_R"
+  ]
+}

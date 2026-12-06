@@ -780,6 +780,16 @@ over "Scorpion"
             quatf physics:localRot0 = (0.6911011, -0.16163565, 0.14959706, 0.688385)
             quatf physics:localRot1 = (1, 0, 0, 0)
         }
+
+        def PhysicsFixedJoint "c270_mount"
+        {
+            rel physics:body0 = </Scorpion/base_link>
+            rel physics:body1 = </Scorpion/c270_link>
+            point3f physics:localPos0 = (0, 0.017, 0.584)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (0.58566356, -0.39622995, 0.39622995, 0.58566356)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+        }
     }
 
     over "l_link_7" (
@@ -1528,6 +1538,96 @@ over "Scorpion"
                 uniform token[] xformOpOrder = ["xformOp:orient"]
             }
         }
+    }
+
+    def Xform "c270_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0.009093739, -0.010606676, -0.0142839905)
+        float3 physics:diagonalInertia = (0.00004301055, 0.00021337846, 0.00023820256)
+        float physics:mass = 0.11308481
+        quatf physics:principalAxes = (0.96337765, 0.027400192, 0.26007283, 0.05928578)
+        bool physics:rigidBodyEnabled = 1
+        quatf xformOp:orient = (0.58566356, -0.39622995, 0.39622995, 0.58566356)
+        double3 xformOp:translate = (0, 0.017, 0.584)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Mesh "C270_frame_mount_visual" (
+            prepend references = @wrist_geometry.usdc@</WristGeometry/C270_frame_mount_visual>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.16, 0.18, 0.2)]
+            float[] primvars:displayOpacity = [1]
+            quatf xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Mesh "C270_housing_visual" (
+            prepend references = @wrist_geometry.usdc@</WristGeometry/C270_housing_visual>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.16, 0.18, 0.2)]
+            float[] primvars:displayOpacity = [1]
+            quatf xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Mesh "C270_frame_mount_collision" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+            prepend references = @wrist_geometry.usdc@</WristGeometry/C270_frame_mount_collision>
+        )
+        {
+            uniform token physics:approximation = "convexHull"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            quatf xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Mesh "C270_housing_collision" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+            prepend references = @wrist_geometry.usdc@</WristGeometry/C270_housing_collision>
+        )
+        {
+            uniform token physics:approximation = "convexHull"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            quatf xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Xform "c270_optical_frame"
+        {
+            quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+            def Camera "c270" (
+                customData = {
+                    int2 resolution = (1280, 720)
+                }
+            )
+            {
+                float2 clippingRange = (0.01, 10)
+                float focalLength = 23.092766
+                float horizontalAperture = 20.955
+                float verticalAperture = 11.787188
+                quatf xformOp:orient = (0, 1, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:orient"]
+            }
+        }
+    }
+
+    over "base_link" (
+        prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+    )
+    {
+        prepend rel physics:filteredPairs = </Scorpion/c270_link>
     }
 }
 

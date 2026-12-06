@@ -18,4 +18,5 @@
   <disable_collisions link1="l_link_7" link2="l_link_8" reason="Adjacent" />
   <disable_collisions link1="r_link_7" link2="r_wrist_camera_link" reason="Adjacent" />
   <disable_collisions link1="l_link_7" link2="l_wrist_camera_link" reason="Adjacent" />
+  <disable_collisions link1="base_link" link2="c270_link" reason="Adjacent" />
 </robot>

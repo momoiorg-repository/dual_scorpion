@@ -1,44 +1,185 @@
 {
-  "source": "scorpion v13",
-  "links": 17,
-  "joints": 16,
-  "crossbar_cad_mm": 300,
-  "crossbar_stl_mm": 300.0,
-  "shoulder_distance_mm": 329.8157098881637,
+  "source": "Fusion scorpion v29 for 19 mm S-series fixed structure (SGF-0044/SGF-0045, SGF-0265) and 1-piece center snap-on C270 hinge mount, original articulated source retained",
+  "fusion_fit_status": "radial fit verified (0.000 mm3 in base); axial blind-pocket depth overlaps recorded in gfun_cad/fit_readback.json because base and Joint0_mount_L/R are unmodified",
   "checks": {
-    "urdf_resolved_mesh_counts": {
-      "urdf/scorpion.urdf": 423,
-      "urdf/scorpion_ros.urdf": 423,
-      "genesis/scorpion.urdf": 423
+    "dual_scorpion_Full_urdf/default/urdf/scorpion.urdf": {
+      "mesh_references": 423,
+      "links": 17,
+      "movable_joints": 16,
+      "original_joints_equal": true
     },
-    "sdf_resolved_mesh_count": 423,
-    "usd_layers": [
-      "scorpion.usda",
-      "scorpion.usd",
-      "scorpion_current_pose.usda"
-    ],
-    "mujoco_kinematics": {
-      "compiled": true,
-      "joints": 16,
-      "kinematic_poses": {
-        "neutral": {
-          "max_link_origin_error_m": 2.300937218535637e-13,
-          "max_rotation_matrix_error": 0.0,
-          "contacts_over_0_01_mm": []
-        },
-        "fusion_current": {
-          "max_link_origin_error_m": 2.300937218535637e-13,
-          "max_rotation_matrix_error": 1.0824674490095276e-13,
-          "contacts_over_0_01_mm": []
-        }
-      },
-      "dynamics_steps": 0
+    "dual_scorpion_Full_urdf/default/urdf/scorpion_ros.urdf": {
+      "mesh_references": 423,
+      "links": 17,
+      "movable_joints": 16,
+      "original_joints_equal": true
+    },
+    "dual_scorpion_Full_urdf/default/genesis/scorpion.urdf": {
+      "mesh_references": 423,
+      "links": 17,
+      "movable_joints": 16,
+      "original_joints_equal": true
+    },
+    "dual_scorpion_Full_urdf/with_camera/urdf/scorpion.urdf": {
+      "mesh_references": 455,
+      "links": 23,
+      "movable_joints": 16,
+      "original_joints_equal": true
+    },
+    "dual_scorpion_Full_urdf/with_camera/urdf/scorpion_ros.urdf": {
+      "mesh_references": 455,
+      "links": 23,
+      "movable_joints": 16,
+      "original_joints_equal": true
+    },
+    "dual_scorpion_Full_urdf/default/urdf/variants/wrist_cameras/scorpion_wrist_cameras.urdf": {
+      "mesh_references": 455,
+      "links": 23,
+      "movable_joints": 16,
+      "original_joints_equal": true
+    },
+    "Gazebo Jetty": {
+      "resolved_mesh_references": 455,
+      "sensor_rate_hz": 30,
+      "hfov_deg": 48.80887495173706,
+      "vfov_deg": 28.634111477298905,
+      "runtime_tested": false
+    },
+    "SRDF": {
+      "collision_exclusions": 19
+    },
+    "dual_scorpion_Full_urdf/with_camera/isaac_sim/scorpion.usd": {
+      "composes": true,
+      "cameras": 3,
+      "runtime_tested": false
+    },
+    "dual_scorpion_Full_urdf/with_camera/isaac_sim/scorpion.usda": {
+      "composes": true,
+      "cameras": 3,
+      "runtime_tested": false
+    },
+    "dual_scorpion_Full_urdf/with_camera/isaac_sim/scorpion_current_pose.usda": {
+      "composes": true,
+      "cameras": 3,
+      "runtime_tested": false
+    },
+    "dual_scorpion_Full_urdf/default/isaac_sim/scorpion.usd": {
+      "composes": true,
+      "cameras": 0,
+      "runtime_tested": false
+    },
+    "dual_scorpion_Full_urdf/default/isaac_sim/scorpion.usda": {
+      "composes": true,
+      "cameras": 0,
+      "runtime_tested": false
+    },
+    "dual_scorpion_Full_urdf/default/isaac_sim/scorpion_current_pose.usda": {
+      "composes": true,
+      "cameras": 0,
+      "runtime_tested": false
+    },
+    "Fusion": {
+      "version": 29,
+      "protected_components": 36,
+      "verified_occurrences": 47,
+      "original_joints_equal": true,
+      "original_body_topology_volumes_equal": true
     }
   },
+  "mujoco": {
+    "version": "4.0.1",
+    "finite_steps": 1000,
+    "cameras_rendered": [
+      "r_wrist_camera",
+      "l_wrist_camera",
+      "c270"
+    ],
+    "poses_rendered": [
+      "neutral",
+      "fusion_current"
+    ],
+    "gripper_test": {
+      "default": {
+        "gripper_neutral_rad": [
+          0.0,
+          0.0
+        ],
+        "gripper_after_command_rad": [
+          -0.5238,
+          -0.5239
+        ],
+        "steps": 400,
+        "peak_contact_count": 52
+      },
+      "with_camera": {
+        "gripper_neutral_rad": [
+          0.0,
+          0.0
+        ],
+        "gripper_after_command_rad": [
+          -0.5238,
+          -0.5239
+        ],
+        "steps": 400,
+        "peak_contact_count": 53
+      }
+    }
+  },
+  "genesis": "genesis_validation.json",
+  "reimported_step_valid_solids": {
+    "C270_frame_mount": 1,
+    "C270_housing": 1,
+    "body": 6
+  },
+  "print_validation": "gfun_cad/print_validation.json",
+  "historical_validation": {
+    "source": "scorpion v13",
+    "links": 17,
+    "joints": 16,
+    "crossbar_cad_mm": 300,
+    "crossbar_stl_mm": 300.0,
+    "shoulder_distance_mm": 329.8157098881637,
+    "checks": {
+      "urdf_resolved_mesh_counts": {
+        "urdf/scorpion.urdf": 423,
+        "urdf/scorpion_ros.urdf": 423,
+        "genesis/scorpion.urdf": 423
+      },
+      "sdf_resolved_mesh_count": 423,
+      "usd_layers": [
+        "scorpion.usda",
+        "scorpion.usd",
+        "scorpion_current_pose.usda"
+      ],
+      "mujoco_kinematics": {
+        "compiled": true,
+        "joints": 16,
+        "kinematic_poses": {
+          "neutral": {
+            "max_link_origin_error_m": 2.300937218535637e-13,
+            "max_rotation_matrix_error": 0.0,
+            "contacts_over_0_01_mm": []
+          },
+          "fusion_current": {
+            "max_link_origin_error_m": 2.300937218535637e-13,
+            "max_rotation_matrix_error": 1.0824674490095276e-13,
+            "contacts_over_0_01_mm": []
+          }
+        },
+        "dynamics_steps": 0
+      }
+    },
+    "runtime_not_tested": [
+      "Genesis",
+      "Isaac Sim",
+      "Gazebo Sim"
+    ],
+    "hardware_tested": false
+  },
   "runtime_not_tested": [
-    "Genesis",
     "Isaac Sim",
-    "Gazebo Sim"
+    "Gazebo Jetty",
+    "ROS 2 / RViz"
   ],
   "hardware_tested": false
 }

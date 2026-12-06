@@ -1,4 +1,4 @@
-"""Run the shared wrist-camera URDF in Genesis and optionally capture both cameras."""
+"""Run the shared wrist-camera URDF in Genesis and optionally capture all configured cameras."""
 
 import argparse
 import json
@@ -16,7 +16,7 @@ INITIAL_STATE = DIRECTORY.parents[1] / "default/genesis/initial_state.json"
 JOINT_NAMES = [f"joint{i}_{side}" for side in ("R", "L") for i in range(8)]
 
 
-def add_wrist_cameras(scene, robot):
+def add_cameras(scene, robot):
     from genesis.options.sensors.camera import RasterizerCameraOptions
 
     cameras = {}
@@ -71,7 +71,7 @@ def run(args):
             ),
             material=material,
         )
-        cameras = add_wrist_cameras(scene, robot) if args.camera_output else {}
+        cameras = add_cameras(scene, robot) if args.camera_output else {}
         scene.build()
 
         dofs = [robot.get_joint(name).dofs_idx_local[0] for name in JOINT_NAMES]
@@ -111,7 +111,7 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=500)
     parser.add_argument("--pose", choices=("neutral", "fusion_current"), default="neutral")
     parser.add_argument(
-        "--camera-output", type=Path, help="Save one RGB frame from each wrist after stepping"
+        "--camera-output", type=Path, help="Save one RGB frame from each camera after stepping"
     )
     args = parser.parse_args()
     if args.steps < 1:
