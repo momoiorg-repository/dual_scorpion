@@ -10,37 +10,37 @@
       "body": "SGF_0044_vertical",
       "source_triangles": 44088,
       "triangles": 44088,
-      "source": "Fusion v30 geometry, STL High"
+      "source": "Fusion v31 geometry, STL High"
     },
     {
       "body": "SGF_0045_crossbar",
       "source_triangles": 29552,
       "triangles": 29552,
-      "source": "Fusion v30 geometry, STL High"
+      "source": "Fusion v31 geometry, STL High"
     },
     {
       "body": "SGF_0265_Jaw_L",
       "source_triangles": 868,
       "triangles": 868,
-      "source": "Fusion v30 geometry, STL High"
+      "source": "Fusion v31 geometry, STL High"
     },
     {
       "body": "SGF_0265_Jaw_R",
       "source_triangles": 654,
       "triangles": 654,
-      "source": "Fusion v30 geometry, STL High"
+      "source": "Fusion v31 geometry, STL High"
     },
     {
       "body": "SGF_0265_M5_nut",
       "source_triangles": 348,
       "triangles": 348,
-      "source": "Fusion v30 geometry, STL High"
+      "source": "Fusion v31 geometry, STL High"
     },
     {
       "body": "SGF_0265_M5x12",
       "source_triangles": 836,
       "triangles": 836,
-      "source": "Fusion v30 geometry, STL High"
+      "source": "Fusion v31 geometry, STL High"
     },
     {
       "body": "Joint0_mount_R",

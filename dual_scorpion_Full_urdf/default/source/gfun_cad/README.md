@@ -1,6 +1,6 @@
 # G-Fun S-series frame, SGF-0265 connector, and 1-piece snap-on C270 hinge mount
 
-Fusion `scorpion` v30, based on the original `v17` assembly. The per-body STL inputs here use millimetres in native `base_link` coordinates. The editable 19 mm S-series frame sketches and extrusions are in Fusion (`GFun_frame`), while `base`, `Joint0_mount_R`, `Joint0_mount_L`, and all articulated arm, motor, gripper, and wrist-camera parts retain their exact original geometry, origins, and transforms. The C270 mount is a **single 3D-printed piece (`C270_frame_mount`)** that snaps directly onto the center of the Ø19 mm crossbar without screws and engages the real C270's rear `7.6 mm` hinge barrel after removing the stock monitor clip.
+Fusion `scorpion` v31, based on the original `v17` assembly. The per-body STL inputs here use millimetres in native `base_link` coordinates. The editable 19 mm S-series frame sketches and extrusions are in Fusion (`GFun_frame`), while `base`, `Joint0_mount_R`, `Joint0_mount_L`, and all articulated arm, motor, gripper, and wrist-camera parts retain their exact original geometry, origins, and transforms. The C270 mount is a **single 3D-printed piece (`C270_frame_mount`)** that snaps directly onto the center of the Ø19 mm crossbar without screws and engages the real C270's rear `7.6 mm` hinge barrel after removing the stock monitor clip.
 
 ## Frame and connector fit
 
