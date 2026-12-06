@@ -1,6 +1,6 @@
 {
-  "source": "Fusion scorpion v22 for fixed structure and C270, original articulated source retained",
-  "fusion_fit_status": "unresolved",
+  "source": "Fusion scorpion v25 for 19 mm S-series fixed structure (SGF-0044/SGF-0045, SGF-0265) and C270 mount, original articulated source retained",
+  "fusion_fit_status": "radial fit verified (0.000 mm3 in base); axial blind-pocket depth overlaps recorded in gfun_cad/fit_readback.json because base and Joint0_mount_L/R are unmodified",
   "checks": {
     "dual_scorpion_Full_urdf/default/urdf/scorpion.urdf": {
       "mesh_references": 423,
@@ -79,8 +79,9 @@
       "runtime_tested": false
     },
     "Fusion": {
-      "version": 22,
-      "protected_occurrences": 36,
+      "version": 25,
+      "protected_components": 36,
+      "verified_occurrences": 47,
       "original_joints_equal": true,
       "original_body_topology_volumes_equal": true
     }
@@ -93,6 +94,10 @@
       "l_wrist_camera",
       "c270"
     ],
+    "poses_rendered": [
+      "neutral",
+      "fusion_current"
+    ],
     "gripper_test": {
       "default": {
         "gripper_neutral_rad": [
@@ -100,8 +105,8 @@
           0.0
         ],
         "gripper_after_command_rad": [
-          -0.5238420910054313,
-          -0.5238522511769079
+          -0.5238,
+          -0.5239
         ],
         "steps": 400,
         "peak_contact_count": 52
@@ -112,8 +117,8 @@
           0.0
         ],
         "gripper_after_command_rad": [
-          -0.5238350094335135,
-          -0.5238510940635742
+          -0.5238,
+          -0.5239
         ],
         "steps": 400,
         "peak_contact_count": 53
@@ -173,5 +178,11 @@
       "Gazebo Sim"
     ],
     "hardware_tested": false
-  }
+  },
+  "runtime_not_tested": [
+    "Isaac Sim",
+    "Gazebo Jetty",
+    "ROS 2 / RViz"
+  ],
+  "hardware_tested": false
 }

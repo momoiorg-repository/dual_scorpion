@@ -5,7 +5,6 @@
   "headless": true,
   "dofs": 16,
   "links": 17,
-  "geoms": 402,
   "steps": 50,
   "state_finite": true,
   "self_collision": true,
@@ -13,7 +12,7 @@
   "adjacent_collision": false,
   "watertighten_disabled": true,
   "runtime_tested": true,
-  "source": "Original articulated model with Fusion v22 fixed structure",
+  "source": "Original articulated model with Fusion v25 19 mm S-series fixed structure",
   "camera_variant": {
     "runtime_tested": true,
     "links": 23,

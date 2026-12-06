@@ -40,7 +40,7 @@ commands.
 
 - The model consists of a fixed `base_link`, right-arm links `r_link_1` to
   `r_link_8`, and left-arm links `l_link_1` to `l_link_8`.
-- The G-Fun fit study uses a 450 mm upright and a 300 mm crossbar. The [Fusion readback](source/gfun_cad/README.md) records the remaining interface overlaps. The shoulder joint centers are at
+- The frame uses the Ø19 mm S-series G-Fun profile (`SGF-0044` 450 mm upright, `SGF-0045` 300 mm crossbar, `SGF-0265` inner connector; see [source/gfun_cad/README.md](source/gfun_cad/README.md)). The shoulder joint centers are at
   X = ±164.908 mm, 329.816 mm apart.
 - Mesh coordinates and model units are in meters.
 - `neutral` sets all joint coordinates to zero. Captured-pose data is provided

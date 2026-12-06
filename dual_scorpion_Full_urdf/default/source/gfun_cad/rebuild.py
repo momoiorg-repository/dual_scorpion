@@ -100,7 +100,7 @@ def main():
     manifest_path = HERE.parent / "fusion_manifest.json"
     manifest = read(manifest_path)
     base_bodies = manifest["links"][0]["bodies"]
-    fixed = [r for r in base_bodies if r["name"] != "body" and r["name"] not in frame]
+    fixed = [r for r in base_bodies if r["name"] != "body" and not r["name"].startswith("SGF")]
     components = list(map(restore_props, fixed))
     records = []
     materials = read(HERE / "material_readback.json")
@@ -122,7 +122,7 @@ def main():
                 com_native_m=c.tolist(),
                 inertia_native_kg_cm2=[True, *vals],
                 simulation_density_kg_m3=mass / m.volume,
-                mass_basis="0.37 kg/m frame or fraction of 19 g connector assembly; internal mass distribution estimated",
+                mass_basis="0.20 kg/m S-series frame (SGF-0044/SGF-0045, GFF-400) or fraction of 19 g SGF-0265 connector assembly; internal mass distribution estimated",
             )
         )
     props = aggregate(components)
@@ -130,7 +130,7 @@ def main():
     report = read(report_path)
     counts = {r["body"]: r["triangles"] for r in report["visuals"]}
     start = counts["base"]
-    length = counts.get("body", 0) + sum(counts.get(n, 0) for n in frame)
+    length = sum(r["triangles"] for r in report["visuals"] if r["body"] == "body" or r["body"].startswith("SGF"))
     original = trimesh.load_mesh(PACKAGE / "meshes/visual/base_link.stl", process=False)
     before = original.triangles[:start]
     after = original.triangles[start + length :]
@@ -138,7 +138,7 @@ def main():
     tri = np.vstack([before, *[m.triangles for m in frame.values()], after])
     visual = trimesh.Trimesh(tri.reshape(-1, 3), np.arange(len(tri) * 3).reshape(-1, 3), process=False)
     visual.merge_vertices(digits_vertex=10)
-    hulls = [frame["SGF_0004_vertical"].convex_hull, frame["SGF_0004_crossbar"].convex_hull]
+    hulls = [frame["SGF_0044_vertical"].convex_hull, frame["SGF_0045_crossbar"].convex_hull]
     for jaw, bolt in [("L", "M5x12"), ("R", "M5_nut")]:
         hulls.append(
             trimesh.util.concatenate([frame["SGF_0265_Jaw_" + jaw], frame["SGF_0265_" + bolt]]).convex_hull
@@ -150,18 +150,20 @@ def main():
         )
         for i, h in enumerate(hulls):
             h.export(target / f"meshes/collision/body_{i}.obj")
-    report["visuals"] = [r for r in report["visuals"] if r["body"] != "body" and r["body"] not in frame]
+    report["visuals"] = [
+        r for r in report["visuals"] if r["body"] != "body" and not r["body"].startswith("SGF")
+    ]
     report["visuals"][1:1] = [
-        dict(body=n, source_triangles=len(m.faces), triangles=len(m.faces), source="Fusion v22 geometry, STL High")
+        dict(body=n, source_triangles=len(m.faces), triangles=len(m.faces), source="Fusion v25 geometry, STL High")
         for n, m in frame.items()
     ]
     save(report_path, report)
     manifest["links"][0]["bodies"] = fixed[:1] + records + fixed[1:]
     manifest["frame_revision"] = (
-        "scorpion v22, native fixed-frame readback in gfun_cad; articulated geometry retains its previous source"
+        "scorpion v25, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
     )
     manifest["crossbar"] = dict(
-        body="SGF_0004_crossbar", length_mm=300, axis="X", section_mm=[28, 28], diagonal_mm=29.4
+        body="SGF_0045_crossbar", length_mm=300, axis="X", outer_diameter_mm=19.0, inner_diameter_mm=16.0, series="S"
     )
     save(manifest_path, manifest)
     model_path = HERE.parent / "model.json"

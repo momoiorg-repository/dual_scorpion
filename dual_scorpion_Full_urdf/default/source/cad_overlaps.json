@@ -25,82 +25,26 @@
   },
   {
     "link": "base_link",
-    "part": "SGF_0004_vertical",
-    "other": "SGF_0004_crossbar",
-    "intersection_mm3": 118.75971600900363,
-    "fusion_version": 22,
-    "source": "gfun_cad/fit_readback.json"
-  },
-  {
-    "link": "base_link",
-    "part": "SGF_0004_vertical",
-    "other": "SGF_0265_Jaw_L",
-    "intersection_mm3": 59.95028751831535,
-    "fusion_version": 22,
-    "source": "gfun_cad/fit_readback.json"
-  },
-  {
-    "link": "base_link",
-    "part": "SGF_0004_vertical",
-    "other": "SGF_0265_Jaw_R",
-    "intersection_mm3": 59.91301444760853,
-    "fusion_version": 22,
-    "source": "gfun_cad/fit_readback.json"
-  },
-  {
-    "link": "base_link",
-    "part": "SGF_0004_vertical",
+    "part": "SGF_0044_vertical",
     "other": "base",
-    "intersection_mm3": 5369.427006661334,
-    "fusion_version": 22,
+    "intersection_mm3": 874.49125,
+    "fusion_version": 25,
     "source": "gfun_cad/fit_readback.json"
   },
   {
     "link": "base_link",
-    "part": "SGF_0004_crossbar",
-    "other": "SGF_0265_Jaw_L",
-    "intersection_mm3": 291.7794495358805,
-    "fusion_version": 22,
-    "source": "gfun_cad/fit_readback.json"
-  },
-  {
-    "link": "base_link",
-    "part": "SGF_0004_crossbar",
-    "other": "SGF_0265_Jaw_R",
-    "intersection_mm3": 290.85390447472855,
-    "fusion_version": 22,
-    "source": "gfun_cad/fit_readback.json"
-  },
-  {
-    "link": "base_link",
-    "part": "SGF_0004_crossbar",
-    "other": "SGF_0265_M5_nut",
-    "intersection_mm3": 10.153853867584427,
-    "fusion_version": 22,
-    "source": "gfun_cad/fit_readback.json"
-  },
-  {
-    "link": "base_link",
-    "part": "SGF_0004_crossbar",
-    "other": "SGF_0265_M5x12",
-    "intersection_mm3": 12.514050595734114,
-    "fusion_version": 22,
-    "source": "gfun_cad/fit_readback.json"
-  },
-  {
-    "link": "base_link",
-    "part": "SGF_0004_crossbar",
+    "part": "SGF_0045_crossbar",
     "other": "Joint0_mount_R",
-    "intersection_mm3": 776.810967846615,
-    "fusion_version": 22,
+    "intersection_mm3": 1.71996,
+    "fusion_version": 25,
     "source": "gfun_cad/fit_readback.json"
   },
   {
     "link": "base_link",
-    "part": "SGF_0004_crossbar",
+    "part": "SGF_0045_crossbar",
     "other": "Joint0_mount_L",
-    "intersection_mm3": 1717.8866402421108,
-    "fusion_version": 22,
+    "intersection_mm3": 1581.40768,
+    "fusion_version": 25,
     "source": "gfun_cad/fit_readback.json"
   }
 ]

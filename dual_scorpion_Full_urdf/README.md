@@ -5,6 +5,6 @@
 
 Both folders provide entry points for MuJoCo, Isaac Sim, ROS 2, Genesis, and Gazebo Jetty. Keep both folders together to share the meshes and USD layers. Run `git lfs pull` after cloning to populate the original meshes and USD assets.
 
-The common frame assets and C270 mount are documented in the [Fusion fit study](default/source/gfun_cad/README.md), including the unresolved frame interfaces.
+The common 19 mm S-series G-Fun frame assets (`SGF-0044` / `SGF-0045` / `SGF-0265`) and C270 mount are documented in the [Fusion readback](default/source/gfun_cad/README.md).
 
 The former top-level simulator paths are compatibility symlinks for local checkouts that support symlinks. Use the paths under `default/` for GitHub file links and new integrations.

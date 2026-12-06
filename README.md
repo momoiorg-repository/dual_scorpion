@@ -122,19 +122,18 @@ Cameras are not included in this parts list.
 
 In Japan, these frame parts were purchased at a local home center, but they are also available online.
 
-| Japan Part | Buy JP | US Equivalent | Reference |
-| --- | --- | --- | --- |
-| SGF-0004 | [G-Fun Japan](https://store.g-fun.jp/item/detail.php?ItemNo=SGF-0004) | GFF-000 | [SUS America GFF-000](https://www.susamericainc.com/products/detail.php?item_no=GFF-000) |
-| SGF-0265 | [G-Fun Japan](https://store.g-fun.jp/item/detail.php?ItemNo=SGF-0265) | GFJ-200 | [SUS America GFJ-200](https://www.susamericainc.com/products/detail.php?item_no=GFJ-200) |
+| Japan Part | Spec | Buy JP | US Equivalent | Reference |
+| --- | --- | --- | --- | --- |
+| SGF-0044 (450 mm) / SGF-0045 (300 mm) | S-series Ø19 mm frame | [G-Fun Japan (SGF-0044)](https://store.g-fun.jp/item/detail.php?ItemNo=SGF-0044) | GFF-400 (Green Frame S) | [SUS Green Frame S](https://global.sus.co.jp/download/pdf/gf2010-2011.pdf#page=104) |
+| SGF-0265 | S-series Ø19 mm inner connector | [G-Fun Japan (SGF-0265)](https://store.g-fun.jp/item/detail.php?ItemNo=SGF-0265) | GFJ-211 | — |
 
 ### Approximate Dimensions
 
-For the current setup, the approximate dimensions are:
+For the current setup, the CAD frame dimensions are:
 
-- Body/frame rod height: about 60 cm
-
-You can choose the upper crossbar length to suit your preferred shoulder spacing.
-The included URDF uses a **300 mm (30 cm)** upper crossbar, which is the recommended length.
+- Vertical upright frame (`SGF-0044`): **450 mm** (Ø19 mm S-series)
+- Upper crossbar (`SGF-0045`): **300 mm** (Ø19 mm S-series)
+- Optional frame-mounted Logicool C270 3D-printed parts (`C270_frame_mount.stl`, `C270_clamp_cap.stl`, `C270_indexed_perch.stl`) are in `dual_scorpion_3d_printer_parts/option/`.
 
 ### Notes
 

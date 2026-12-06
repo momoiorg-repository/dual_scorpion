@@ -2,22 +2,22 @@
   "C270_frame_mount": {
     "size_mm": [
       42.25897216796875,
-      74.04176330566406,
-      119.29959106445312
+      66.54176330566406,
+      119.4495849609375
     ],
     "single_closed_shell": true,
     "nonmanifold_edges": 0,
-    "volume_mm3": 34614.97794724063
+    "volume_mm3": 27361.673823619018
   },
   "C270_clamp_cap": {
     "size_mm": [
       24.0,
-      51.0,
-      18.600006103515625
+      36.0,
+      13.75
     ],
     "single_closed_shell": true,
     "nonmanifold_edges": 0,
-    "volume_mm3": 15374.412583529755
+    "volume_mm3": 8089.725201822531
   },
   "C270_indexed_perch": {
     "size_mm": [
