@@ -12,7 +12,7 @@
   "adjacent_collision": false,
   "watertighten_disabled": true,
   "runtime_tested": true,
-  "source": "Original articulated model with Fusion v30 19 mm S-series fixed structure and centered Logicool C270 + 1-piece snap-on hinge mount",
+  "source": "Original articulated model with Fusion v31 19 mm S-series fixed structure and reinforced centered Logicool C270 + 1-piece snap-on hinge mount",
   "camera_variant": {
     "runtime_tested": true,
     "links": 23,
