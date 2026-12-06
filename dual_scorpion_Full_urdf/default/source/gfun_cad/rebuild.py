@@ -154,13 +154,13 @@ def main():
         r for r in report["visuals"] if r["body"] != "body" and not r["body"].startswith("SGF")
     ]
     report["visuals"][1:1] = [
-        dict(body=n, source_triangles=len(m.faces), triangles=len(m.faces), source="Fusion v29 geometry, STL High")
+        dict(body=n, source_triangles=len(m.faces), triangles=len(m.faces), source="Fusion v30 geometry, STL High")
         for n, m in frame.items()
     ]
     save(report_path, report)
     manifest["links"][0]["bodies"] = fixed[:1] + records + fixed[1:]
     manifest["frame_revision"] = (
-        "scorpion v29, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
+        "scorpion v30, 19 mm S-series G-Fun (SGF-0044/SGF-0045, GFF-400) and SGF-0265 readback in gfun_cad; articulated geometry retains its previous source"
     )
     manifest["crossbar"] = dict(
         body="SGF_0045_crossbar", length_mm=300, axis="X", outer_diameter_mm=19.0, inner_diameter_mm=16.0, series="S"
@@ -220,7 +220,7 @@ def camera_assets(cad, materials):
         if child.get("name", "").startswith("c270") or child.get("reference") == "c270_link":
             robot.remove(child)
     link = ET.SubElement(robot, "link", name="c270_link")
-    lens = np.array([0, 0.017, 0.584])
+    lens = np.array([0.017, 0.017, 0.584])
     pitch = math.atan2(0.584 - 0.065, 0.225 - 0.017)
     rot = Rotation.from_euler("xyz", [0, pitch, math.pi / 2])
     assets = PACKAGE / "meshes/c270"
