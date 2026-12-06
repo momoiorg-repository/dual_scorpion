@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 import trimesh
-from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdLux, UsdPhysics, Vt
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, Vt
 from scipy.spatial.transform import Rotation
 
 DIRECTORY = Path(__file__).resolve().parent
@@ -19,7 +19,7 @@ ROOT = DIRECTORY.parent / "default"
 VARIANT = ROOT / "urdf/variants/wrist_cameras"
 URDF = VARIANT / "scorpion_wrist_cameras.urdf"
 SRDF = VARIANT / "scorpion_wrist_cameras.srdf"
-SIDES = ("r", "l")
+WRISTS = {"r_link_7", "l_link_7"}
 INERTIA_ATTRS = ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
 ZERO = "0 0 0"
 GZ_JOINT_STATES = "/scorpion/joint_states"
@@ -67,8 +67,16 @@ def named(element, tag, name):
     return match
 
 
-def camera_for(robot, side):
-    return robot.find(f"gazebo[@reference='{side}_wrist_camera_link']/sensor")
+def camera_mounts(robot):
+    fixed = {joint.find("child").attrib["link"]: joint for joint in robot.findall("joint[@type='fixed']")}
+    for plugin in robot.findall("gazebo"):
+        for sensor in plugin.findall("sensor[@type='camera']"):
+            link = plugin.attrib["reference"]
+            optical = fixed[sensor.findtext("camera/optical_frame_id")]
+            if optical.find("parent").attrib["link"] != link:
+                raise ValueError(f"Optical frame does not belong to {link}")
+            mount = fixed[link]
+            yield mount.find("parent").attrib["link"], mount, optical, sensor
 
 
 def write_urdf(robot, out):
@@ -133,27 +141,24 @@ def write_mjcf(robot, out):
     for mesh in asset.findall("mesh"):
         mesh.set("file", relative_asset(ROOT / "mujoco" / mesh.attrib["file"], "mujoco"))
 
-    for side in SIDES:
-        wrist_name = f"{side}_link_7"
+    for wrist_name, mount, optical, sensor in camera_mounts(robot):
         wrist = named(model, ".//body", wrist_name)
-        wrist.remove(wrist.find("inertial"))
-        for geom in wrist.findall("geom"):
-            asset.remove(named(asset, "mesh", geom.attrib["mesh"]))
-            wrist.remove(geom)
-        add_mjcf_geometry(named(robot, "link", wrist_name), wrist, asset)
+        if wrist_name in WRISTS:
+            wrist.remove(wrist.find("inertial"))
+            for geom in wrist.findall("geom"):
+                asset.remove(named(asset, "mesh", geom.attrib["mesh"]))
+                wrist.remove(geom)
+            add_mjcf_geometry(named(robot, "link", wrist_name), wrist, asset)
 
-        mount = named(robot, "joint", f"{side}_wrist_camera_mount")
         xyz, rpy = pose(mount)
         camera_name = mount.find("child").attrib["link"]
         camera_body = ET.SubElement(wrist, "body", name=camera_name, pos=xyz, euler=rpy)
         add_mjcf_geometry(named(robot, "link", camera_name), camera_body, asset)
 
-        optical = named(robot, "joint", f"{side}_wrist_camera_optical_joint")
         xyz, rpy = pose(optical)
         optical_body = ET.SubElement(
             camera_body, "body", name=optical.find("child").attrib["link"], pos=xyz, euler=rpy
         )
-        sensor = camera_for(robot, side)
         width = int(sensor.findtext("camera/image/width"))
         height = int(sensor.findtext("camera/image/height"))
         hfov = float(sensor.findtext("camera/horizontal_fov"))
@@ -169,7 +174,12 @@ def write_mjcf(robot, out):
         )
 
     visual = ET.SubElement(model, "visual")
-    ET.SubElement(visual, "global", offwidth=str(width), offheight=str(height))
+    ET.SubElement(
+        visual,
+        "global",
+        offwidth=str(max(int(s.findtext("camera/image/width")) for *_, s in camera_mounts(robot))),
+        offheight=str(max(int(s.findtext("camera/image/height")) for *_, s in camera_mounts(robot))),
+    )
     contacts = model.find("contact")
     contacts.clear()
     for pair in ET.parse(SRDF).findall("disable_collisions"):
@@ -214,15 +224,14 @@ def write_sdf(robot, out):
     for uri in model.iter("uri"):
         uri.text = f"model://scorpion/{uri.text}"
 
-    for side in SIDES:
-        wrist_name = f"{side}_link_7"
+    for wrist_name, mount, optical, sensor in camera_mounts(robot):
         wrist = named(model, "link", wrist_name)
-        for tag in ("inertial", "visual", "collision"):
-            for element in wrist.findall(tag):
-                wrist.remove(element)
-        add_sdf_geometry(named(robot, "link", wrist_name), wrist)
+        if wrist_name in WRISTS:
+            for tag in ("inertial", "visual", "collision"):
+                for element in wrist.findall(tag):
+                    wrist.remove(element)
+            add_sdf_geometry(named(robot, "link", wrist_name), wrist)
 
-        mount = named(robot, "joint", f"{side}_wrist_camera_mount")
         camera_name = mount.find("child").attrib["link"]
         camera = ET.Element("link", name=camera_name)
         model.insert(list(model).index(model.find("joint")), camera)
@@ -233,12 +242,11 @@ def write_sdf(robot, out):
         ET.SubElement(fixed, "parent").text = wrist_name
         ET.SubElement(fixed, "child").text = camera_name
 
-        optical = named(robot, "joint", f"{side}_wrist_camera_optical_joint")
         frame = ET.SubElement(
             model, "frame", name=optical.find("child").attrib["link"], attached_to=camera_name
         )
         ET.SubElement(frame, "pose").text = " ".join(pose(optical))
-        sensor = deepcopy(camera_for(robot, side))
+        sensor = deepcopy(sensor)
         prefix = sensor.findtext("topic").rsplit("/", 1)[0]
         camera_settings = sensor.find("camera")
         optical_id = camera_settings.find("optical_frame_id")
@@ -261,8 +269,8 @@ def write_sdf(robot, out):
     model_dir = target / "models/scorpion_wrist_cameras"
     write_xml(tree, model_dir / "model.sdf")
     config = ET.parse(stock / "models/scorpion/model.config")
-    config.find("name").text = "Scorpion with wrist cameras"
-    config.find("description").text = "Dual Scorpion with two InnoMaker wrist cameras and 16 actuated joints."
+    config.find("name").text = "Scorpion with cameras"
+    config.find("description").text = "Dual Scorpion with two InnoMaker wrist cameras, a fixed C270 and 16 actuated joints."
     write_xml(config, model_dir / "model.config")
 
     world = ET.parse(stock / "worlds/scorpion.sdf")
@@ -302,9 +310,7 @@ def write_sdf(robot, out):
 
 
 def usd_rotation(rotation):
-    quaternion = rotation.as_quat(canonical=True)
-    quaternion[np.abs(quaternion) < 1e-12] = 0.0
-    x, y, z, w = quaternion
+    x, y, z, w = rotation.as_quat(canonical=True)
     return Gf.Quatf(w, x, y, z)
 
 
@@ -401,18 +407,17 @@ def write_usd(robot, out):
     captured = Sdf.Layer.CreateAnonymous("scorpion_current_pose.usda")
     captured.TransferContent(Sdf.Layer.FindOrOpen(str(stock.with_name("scorpion_current_pose.usda"))))
 
-    for side in SIDES:
-        wrist_name = f"{side}_link_7"
+    for wrist_name, mount, optical, sensor in camera_mounts(robot):
         wrist_path = Sdf.Path(f"/Scorpion/{wrist_name}")
         wrist = stage.GetPrimAtPath(wrist_path)
-        for child in wrist.GetChildren():
-            if child.IsA(UsdGeom.Mesh):
-                child.SetActive(False)
-        link = named(robot, "link", wrist_name)
-        set_usd_mass(wrist, link.find("inertial"))
-        add_usd_geometry(stage, geometry_stage, wrist_path, link)
+        if wrist_name in WRISTS:
+            for child in wrist.GetChildren():
+                if child.IsA(UsdGeom.Mesh):
+                    child.SetActive(False)
+            link = named(robot, "link", wrist_name)
+            set_usd_mass(wrist, link.find("inertial"))
+            add_usd_geometry(stage, geometry_stage, wrist_path, link)
 
-        mount = named(robot, "joint", f"{side}_wrist_camera_mount")
         xyz, rpy = pose(mount)
         mount_xyz = vector(xyz)
         mount_rotation = Rotation.from_euler("xyz", vector(rpy))
@@ -454,12 +459,10 @@ def write_usd(robot, out):
         fixed.CreateLocalPos1Attr(Gf.Vec3f(0))
         fixed.CreateLocalRot1Attr(Gf.Quatf(1))
 
-        optical = named(robot, "joint", f"{side}_wrist_camera_optical_joint")
         optical_path = camera_path.AppendChild(optical.find("child").attrib["link"])
         optical_frame = UsdGeom.Xform.Define(stage, optical_path)
         xyz, rpy = pose(optical)
         set_usd_pose(optical_frame, vector(xyz), Rotation.from_euler("xyz", vector(rpy)))
-        sensor = camera_for(robot, side)
         camera = UsdGeom.Camera.Define(stage, optical_path.AppendChild(sensor.attrib["name"]))
         camera.AddOrientOp().Set(Gf.Quatf(0, 1, 0, 0))
         width = int(sensor.findtext("camera/image/width"))
@@ -520,20 +523,8 @@ def main():
         for source in sorted(path for path in output.rglob("*") if path.is_file()):
             relative = source.relative_to(output)
             destination = DIRECTORY / relative
-            if destination.is_file():
-                if source.read_bytes() == destination.read_bytes():
-                    continue
-                if source.suffix in {".usd", ".usdc"}:
-                    # Crate serialization can vary across platforms for the same layer.
-                    try:
-                        existing = Sdf.Layer.FindOrOpen(str(destination))
-                    except Tf.ErrorException:
-                        existing = None
-                    if (
-                        existing
-                        and existing.ExportToString() == Sdf.Layer.FindOrOpen(str(source)).ExportToString()
-                    ):
-                        continue
+            if destination.is_file() and source.read_bytes() == destination.read_bytes():
+                continue
             if args.check:
                 stale.append(str(relative))
             else:

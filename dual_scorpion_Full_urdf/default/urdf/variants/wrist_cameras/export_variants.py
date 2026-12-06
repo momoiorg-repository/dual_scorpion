@@ -21,7 +21,7 @@ def variants() -> dict[str, bytes]:
 
     ros = deepcopy(source)
     for mesh in ros.findall(".//mesh"):
-        asset = (DIRECTORY / mesh.attrib["filename"]).resolve()
+        asset = (DIRECTORY / mesh.attrib["filename"]).resolve(strict=True)
         mesh.set("filename", f"package://scorpion_description/{asset.relative_to(PACKAGE).as_posix()}")
 
     mujoco = deepcopy(source)
