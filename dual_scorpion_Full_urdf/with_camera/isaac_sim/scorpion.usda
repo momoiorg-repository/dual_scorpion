@@ -785,7 +785,7 @@ over "Scorpion"
         {
             rel physics:body0 = </Scorpion/base_link>
             rel physics:body1 = </Scorpion/c270_link>
-            point3f physics:localPos0 = (0, 0.017, 0.584)
+            point3f physics:localPos0 = (0.017, 0.017, 0.584)
             point3f physics:localPos1 = (0, 0, 0)
             quatf physics:localRot0 = (0.58566356, -0.39622995, 0.39622995, 0.58566356)
             quatf physics:localRot1 = (1, 0, 0, 0)
@@ -1544,13 +1544,13 @@ over "Scorpion"
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
     )
     {
-        point3f physics:centerOfMass = (0.009093739, -0.010606676, -0.0142839905)
-        float3 physics:diagonalInertia = (0.00004301055, 0.00021337846, 0.00023820256)
-        float physics:mass = 0.11308481
-        quatf physics:principalAxes = (0.96337765, 0.027400192, 0.26007283, 0.05928578)
+        point3f physics:centerOfMass = (0.010274104, 0.017201921, -0.0129589)
+        float3 physics:diagonalInertia = (0.00003473276, 0.000203041, 0.00022474413)
+        float physics:mass = 0.11026267
+        quatf physics:principalAxes = (0.9645315, -0.0011198181, 0.26395974, -0.0017269506)
         bool physics:rigidBodyEnabled = 1
         quatf xformOp:orient = (0.58566356, -0.39622995, 0.39622995, 0.58566356)
-        double3 xformOp:translate = (0, 0.017, 0.584)
+        double3 xformOp:translate = (0.017, 0.017, 0.584)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
 
         def Mesh "C270_frame_mount_visual" (
