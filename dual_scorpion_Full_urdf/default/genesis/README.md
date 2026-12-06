@@ -1,11 +1,29 @@
 # Genesis
 
-Genesis、NumPy をインストールした Python で、このフォルダーから実行します。
+This folder contains a self-contained URDF and mesh set for Genesis.
+
+## Setup
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install "genesis-world==1.4.4" numpy
+```
+
+## Run
+
+From this folder:
 
 ```sh
 python run.py
-python run.py --pose fusion_current
 python run.py --headless --steps 50
 ```
 
-自己衝突を有効にし、直接接続した隣接リンクを除外します。実行時の Genesis / Taichi キャッシュは一時フォルダーに置き、終了時に削除します。
+The GUI run opens the Genesis viewer. The headless run initializes on CPU and
+executes the requested number of steps.
+
+## Notes
+
+- The robot has a fixed base and 16 actuated joints.
+- Self-collision is enabled, with directly connected links excluded.
+- Joint limits and controller values are provisional.

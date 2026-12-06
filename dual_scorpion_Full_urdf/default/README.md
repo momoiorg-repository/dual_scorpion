@@ -1,30 +1,52 @@
-# Scorpion シミュレーションモデル
+# Dual Scorpion URDF
 
-Fusion の保存済み `scorpion v13` を基に、17リンクと16回転ジョイントを出力しています。修正後の `joint6_R/L` と `joint7_R/L` を含み、名前に `_miss` を含む旧ボディはモデルやメッシュに含めていません。 上部横パイプは 300 mm で、左右の肩の回転中心間は 329.816 mm です。
+This directory contains URDF and simulation assets for Dual Scorpion. The model
+has a fixed base, 17 links, and 16 revolute joints, with seven joints on each arm.
 
-## フォルダー
+It can be used with ROS 2, MuJoCo, Genesis, Isaac Sim, and Gazebo Sim.
 
-- `urdf/`: 汎用 URDF、ROS 2 用 URDF、SRDF、メッシュ、ROS 2 パッケージ。
-- `mujoco/`: MuJoCo の MJCF と実行用 Python。
-- `genesis/`: Genesis 用 URDF、メッシュと実行用 Python。
-- `isaac_sim/`: Isaac Sim 向け USD と実行用 Python。
-- `gazebo_jetty/`: Gazebo Sim 向け SDF モデル、ワールドと起動スクリプト。
-- `source/`: Fusion からの抽出結果、リンク・ジョイント情報、衝突設定と検証結果。
+## Contents
 
-各フォルダーの README に起動方法があります。`initial_state.json` は Fusion で表示していた姿勢を記録しています。MJCF には `neutral` と `fusion_current` の2種類のキーフレーム、USD には中立姿勢と現在姿勢のステージがあります。
+| Directory | Format |
+| --- | --- |
+| `urdf/` | URDF, ROS 2 description package, SRDF, visual meshes, and collision meshes |
+| `mujoco/` | MuJoCo MJCF model |
+| `genesis/` | Genesis URDF assets and runner |
+| `isaac_sim/` | OpenUSD assets and runner |
+| `gazebo_jetty/` | Gazebo Sim SDF model and runner |
 
-## 衝突・位置合わせ
+Each simulator directory includes its own meshes and usage instructions.
 
-外部物体との衝突と、直接接続されていないリンク同士の自己衝突を想定した形状を用意しました。隣接する親子リンクの衝突は、関節の接続部が接触しているため除外しています。URDF の汎用ビューアーが SRDF を自動的に適用するとは限りません。使用先で自己衝突を有効にし、`collision_config.json` と `scorpion.srdf` の除外設定を適用してください。衝突メッシュは元形状を凸形状の集合で近似しており、精密な干渉解析の代わりにはなりません。
+## Quick start
 
-Fusion 上で左右の肩と腕の位置、既存ジョイントの回転中心・軸、右腕部品のリンク内位置を照合しました。測定結果は `source/alignment_check.json` にあります。一方、Fusion の実体同士の交差計算では、`joint6_R/L` と同じリンク内のケースで約115.6 mm³、`joint7_R/L` と同じリンク内のケースで約305.3 mm³の重なりが残っています。詳細は `source/cad_overlaps.json` を参照してください。同一リンク内の重なりは通常の剛体自己衝突では検出されないため、実物の組み付け確認やCADでの干渉修正とは別です。
+From this directory:
 
-## 質量とジョイント値
+```sh
+cd mujoco
+python3 run.py
+```
 
-フレームの `base` と `body`、モーター関連のボディは Fusion に設定されていた密度 7850 kg/m³ を使用しました。それ以外の造形部品は中実 PLA、密度 1240 kg/m³ と仮定して、ボディごとの体積・重心・慣性からリンク単位に合成しています。この仮定での全質量は約 15.74 kg です。実際のインフィル率、モーター実測質量、ネジなどは反映していません。質量と慣性は実測値に置き換えてください。
+For headless runs:
 
-各ジョイントの可動限界は未測定です。URDFでは連続回転として出力し、トルク 1 N·m、速度 2 rad/s、駆動ゲインは仮値です。実機に使う前に正しい値を設定してください。シミュレーションが動くことは実機での安全な動作を保証しません。
+```sh
+cd mujoco
+python3 run.py --headless --steps 1000
+```
 
-## 検証した範囲
+See the README in the relevant simulator directory for dependencies and launch
+commands.
 
-MuJoCo では 16 軸を読み込み、中立姿勢と Fusion 保存姿勢の順運動学と接触を確認しました。URDF と SDF はジョイントとメッシュ参照を照合し、USD は OpenUSD で各ステージを検査しました。検証範囲はモデル構造と静的な姿勢計算です。検証内容の詳細は `source/validation.json` にあります。
+## Model notes
+
+- The model consists of a fixed `base_link`, right-arm links `r_link_1` to
+  `r_link_8`, and left-arm links `l_link_1` to `l_link_8`.
+- The frame uses the Ø19 mm S-series G-Fun profile (`SGF-0044` 450 mm upright, `SGF-0045` 300 mm crossbar, `SGF-0265` inner connector; see [source/gfun_cad/README.md](source/gfun_cad/README.md)). The shoulder joint centers are at
+  X = ±164.908 mm, 329.816 mm apart.
+- Mesh coordinates and model units are in meters.
+- `neutral` sets all joint coordinates to zero. Captured-pose data is provided
+  for comparison and is not a calibrated home position.
+- Collision geometry is enabled, with the directly connected parent-child link
+  pairs excluded. Apply the supplied SRDF or collision configuration in the
+  target simulator.
+- Joint limits and controller gains are provisional. Replace them with measured
+  values before using the model for hardware control.
