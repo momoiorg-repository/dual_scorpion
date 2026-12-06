@@ -28,7 +28,7 @@
     "part": "SGF_0044_vertical",
     "other": "base",
     "intersection_mm3": 874.49125,
-    "fusion_version": 30,
+    "fusion_version": 31,
     "source": "gfun_cad/fit_readback.json"
   },
   {
@@ -36,7 +36,7 @@
     "part": "SGF_0045_crossbar",
     "other": "Joint0_mount_R",
     "intersection_mm3": 1.71996,
-    "fusion_version": 30,
+    "fusion_version": 31,
     "source": "gfun_cad/fit_readback.json"
   },
   {
@@ -44,7 +44,7 @@
     "part": "SGF_0045_crossbar",
     "other": "Joint0_mount_L",
     "intersection_mm3": 1581.40768,
-    "fusion_version": 30,
+    "fusion_version": 31,
     "source": "gfun_cad/fit_readback.json"
   }
 ]
