@@ -59,8 +59,9 @@ class BaseStrategy(RolloutStrategy):
         )
 
         start_time = time.perf_counter()
-        if cfg.start_pose_path:
-            pose_file = Path(cfg.start_pose_path).expanduser().resolve()
+        start_pose_path = getattr(cfg, "start_pose_path", None)
+        if start_pose_path:
+            pose_file = Path(start_pose_path).expanduser().resolve()
             if pose_file.is_file():
                 payload = json.loads(pose_file.read_text(encoding="utf-8"))
                 target_pose = payload.get("initial_pose", payload) if isinstance(payload, dict) else {}
@@ -69,7 +70,7 @@ class BaseStrategy(RolloutStrategy):
                     moved = move_robot_to_pose(
                         robot.inner,
                         target_pose,
-                        max_arm_deg_s=cfg.start_pose_max_deg_s,
+                        max_arm_deg_s=float(getattr(cfg, "start_pose_max_deg_s", 12.0)),
                         fps=int(cfg.fps),
                         stop_event=ctx.runtime.shutdown_event,
                     )

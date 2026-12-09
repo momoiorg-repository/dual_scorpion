@@ -1895,7 +1895,7 @@ export default function MocopiRecording() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => navigate(`/edit-dataset?dataset=${encodeURIComponent(rebuilt.repo_id)}`)}
+                      onClick={() => navigate(`/edit-dataset?dataset=${encodeURIComponent(rebuilt.repo_id ?? "")}`)}
                     >
                       SIM 再生・3D確認画面を開く (/edit-dataset)
                     </Button>

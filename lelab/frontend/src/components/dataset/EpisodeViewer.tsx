@@ -71,7 +71,7 @@ const EpisodeViewer: React.FC<EpisodeViewerProps> = ({
 }) => {
   const { baseUrl, fetchWithHeaders } = useApi();
   const fetcher = useCallback(
-    (input: RequestInfo | URL, init?: RequestInit) =>
+    (input: string, init?: RequestInit) =>
       fetchWithHeaders ? fetchWithHeaders(input, init) : fetch(input, init),
     [fetchWithHeaders],
   );
