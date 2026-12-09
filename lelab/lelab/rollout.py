@@ -26,12 +26,14 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,7 @@ from pydantic import field_validator
 
 from lerobot.utils.device_utils import auto_select_torch_device
 
+from . import episode_media
 from .camera_config import lerobot_camera_settings, validate_camera_rotations
 from .episode_media import lerobot_cache_root
 from .hardware import MAX_SCORPION_FPS, HardwareRequest, scorpion_follower
@@ -55,6 +58,8 @@ class InferenceRequest(HardwareRequest):
     task: str = ""
     cameras: dict[str, dict[str, Any]] = {}
     duration_s: int = 60
+    move_to_start_pose: bool = True
+    return_to_initial_position: bool = False
 
     @field_validator("cameras")
     @classmethod
@@ -189,6 +194,66 @@ def _rollout_inference_args(policy_path: str) -> list[str]:
     # recommend keeping this at 0 (never > 5) for stable real-robot rollout.
     args.append("--inference.queue_threshold=0")
     return args
+
+
+def _resolve_policy_start_pose_path(policy_path: str, request: InferenceRequest) -> str | None:
+    """Resolve the training dataset's Frame-0 pose into a temporary JSON file for Dual Scorpion rollout."""
+    if not request.move_to_start_pose or request.robot_model != "dual_scorpion":
+        return None
+    pose: dict[str, float] | None = None
+    pdir = Path(policy_path)
+    train_cfg_path = pdir / "train_config.json"
+    if train_cfg_path.is_file():
+        try:
+            train_cfg = json.loads(train_cfg_path.read_text(encoding="utf-8"))
+            ds_cfg = train_cfg.get("dataset") if isinstance(train_cfg, dict) else None
+            if isinstance(ds_cfg, dict):
+                ds_dir: Path | None = None
+                raw_root = ds_cfg.get("root")
+                if raw_root and Path(str(raw_root)).is_dir():
+                    ds_dir = Path(str(raw_root)).resolve()
+                elif ds_cfg.get("repo_id"):
+                    try:
+                        ds_dir = episode_media.resolve_dataset_dir(str(ds_cfg["repo_id"]))
+                    except Exception:
+                        ds_dir = None
+                if ds_dir is not None:
+                    for meta_name in ("initial_pose.json", "dual_scorpion_follower_export.json"):
+                        meta_file = ds_dir / "meta" / meta_name
+                        if meta_file.is_file():
+                            doc = json.loads(meta_file.read_text(encoding="utf-8"))
+                            raw_pose = doc.get("initial_pose") if isinstance(doc, dict) else None
+                            if isinstance(raw_pose, dict) and raw_pose:
+                                pose = {
+                                    str(k): float(v)
+                                    for k, v in raw_pose.items()
+                                    if isinstance(v, (int, float)) and math.isfinite(float(v))
+                                }
+                                break
+                    if pose is None:
+                        info = episode_media.read_info(ds_dir)
+                        names = list((info.get("features") or {}).get("observation.state", {}).get("names") or [])
+                        ep_idx = 0
+                        episodes = ds_cfg.get("episodes")
+                        if isinstance(episodes, list) and episodes:
+                            ep_idx = int(episodes[0])
+                        vectors = episode_media.load_episode_vectors(ds_dir, ep_idx, "observation.state")
+                        if vectors and names and len(vectors[0]) == len(names):
+                            pose = {
+                                str(k): float(v)
+                                for k, v in zip(names, vectors[0], strict=True)
+                                if math.isfinite(float(v))
+                            }
+        except Exception as exc:
+            logger.warning("Failed resolving dataset start pose for policy %s: %s", policy_path, exc)
+
+    if not pose:
+        return None
+    cache_dir = lerobot_cache_root() / "rollout-start-poses"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out = cache_dir / f"{uuid.uuid4().hex}.json"
+    out.write_text(json.dumps(pose, indent=2) + "\n", encoding="utf-8")
+    return str(out)
 
 
 def _format_cameras_arg(cameras: dict[str, dict[str, Any]]) -> str:
@@ -372,7 +437,7 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
                 "--robot.require_calibrated=true",
                 f"--robot.max_relative_target={config.max_relative_target}",
                 f"--fps={MAX_SCORPION_FPS}",
-                "--return_to_initial_position=false",
+                f"--return_to_initial_position={'true' if request.return_to_initial_position else 'false'}",
             ]
         else:
             follower_id = setup_follower_calibration_file(request.follower_config)
@@ -382,6 +447,9 @@ def handle_start_inference(request: InferenceRequest) -> dict[str, Any]:
                 f"--robot.id={follower_id}",
             ]
         policy_path = _resolve_policy_path(request.policy_ref)
+        start_pose_path = _resolve_policy_start_pose_path(policy_path, request)
+        if start_pose_path:
+            robot_args.append(f"--start_pose_path={start_pose_path}")
 
         cmd = [
             sys.executable,

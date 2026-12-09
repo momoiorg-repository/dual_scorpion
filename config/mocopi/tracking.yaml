@@ -14,8 +14,8 @@ camera:
   preferred_device_name: C270
   name: Head camera
   rotation: 0
-  width: 640
-  height: 480
+  width: 1280
+  height: 720
   fps: 30
   fourcc: MJPG
 wrist_cameras:

@@ -219,6 +219,64 @@ def test_camera_test_and_robot_operations_share_device_ownership(tmp_path, monke
     assert not lab.active()
 
 
+def test_camera_identification_uses_usb_ports_and_releases_each_camera(tmp_path, monkeypatch):
+    import numpy as np
+    from telegrip.mocopi.dataset import camera_probe
+
+    from lelab import mocopi_recording as lab, record
+    from lerobot.cameras import v4l2
+
+    paths = [f"/dev/v4l/by-path/usb-{port}-video-index0" for port in (1, 3, 5)]
+    devices = {
+        path: {
+            "device": "/dev/v4l/by-id/shared-serial",
+            "aliases": [path],
+            "physical_id": f"usb-port-{index}",
+            "hardware_id": "uvc/shared-serial",
+            "capture": True,
+            "name": "UVC",
+        }
+        for index, path in enumerate(paths)
+    }
+    opened = []
+    closed = []
+
+    class PreviewCamera:
+        def __init__(self, config, *, require_format):
+            assert lab.active() and opened == closed
+            self.path = config["device"]
+            opened.append(self.path)
+
+        def read(self):
+            if self.path == paths[1]:
+                raise RuntimeError("camera disconnected")
+            return 0, np.zeros((24, 32, 3), dtype=np.uint8)
+
+        def close(self):
+            closed.append(self.path)
+
+    monkeypatch.setattr(lab, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(v4l2, "list_cameras", lambda **kwargs: [dict(device) for device in devices.values()])
+    monkeypatch.setattr(v4l2, "describe_camera", devices.__getitem__)
+    monkeypatch.setattr(camera_probe, "UvcCamera", PreviewCamera)
+    app = FastAPI()
+    app.include_router(lab.router)
+    client = TestClient(app)
+    url = "/mocopi-recording/cameras/previews"
+    with monkeypatch.context() as busy:
+        busy.setattr(record, "recording_active", True)
+        assert client.post(url).status_code == 400
+    response = client.post(url)
+    assert response.status_code == 200
+    result = response.json()
+    assert [device["device"] for device in result["devices"]] == paths
+    assert result["previews"][paths[0]]["image"].startswith("/9j/")
+    assert result["previews"][paths[1]] == {"error": "camera disconnected"}
+    assert result["previews"][paths[2]]["image"].startswith("/9j/")
+    assert opened == closed == paths
+    assert not lab.active() and list(tmp_path.iterdir()) == []
+
+
 def test_upload_managed_dataset_uses_existing_hub_adapter(tmp_path, monkeypatch):
     import lerobot.datasets
     from lelab import record
@@ -1130,3 +1188,101 @@ def test_stationary_start_ignores_opposite_side_motor_calibration_fallback(
         assert res.json()["side"] == "left"
     finally:
         lab.stop_all()
+
+
+def test_view_gripper_endpoints_accepts_checked_in_c270_compatible_mapping(tmp_path):
+    import pytest
+    import yaml
+    from telegrip.mocopi.config import load_config
+    from telegrip.mocopi.dataset import with_camera_cad as cad
+
+    from lelab import mocopi_recording as lab
+
+    cfg = load_config(lab.WORKSPACE / "config/mocopi/tracking.yaml")
+
+    right_closed, right_open, right_prov = cad.view_gripper_endpoints(cfg, "right")
+    assert (right_closed, right_open) == (-45.0, 0.0)
+    assert right_prov["mapping"] == "dual_scorpion_follower_2026_1026-mapping.yaml"
+
+    left_closed, left_open, left_prov = cad.view_gripper_endpoints(cfg, "left")
+    assert (left_closed, left_open) == (0.0, -45.0)
+    assert left_prov["mapping"] == "dual_scorpion_follower_2026_1026-mapping.yaml"
+
+    bad_mapping = tmp_path / "wrong-hash-mapping.yaml"
+    bad_mapping.write_text(
+        yaml.safe_dump(
+            {
+                "mujoco_model_sha256": "0" * 64,
+                "view_gripper_deg": {"right": {"closed": -45.0, "open": 0.0}},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unambiguous right gripper endpoints"):
+        cad.view_gripper_endpoints(cfg, "right", bad_mapping)
+
+
+def test_sessions_summary_counts_editable_takes_and_supports_safe_delete(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from lelab import mocopi_recording as lab
+
+    state_dir = tmp_path / "mocopi-recordings"
+    sid = "a" * 32
+    sdir = state_dir / sid
+    sdir.mkdir(parents=True)
+    (sdir / "recording.json").write_text(
+        json.dumps(
+            {
+                "phase": "stopped",
+                "settings": {"repo_id": "local/demo-cube", "task": "Pick cube", "calibration": "cal.json"},
+                "episodes": [
+                    {"attempt": 0, "status": "rejected", "reason": "Synchronization failed for mocopi"},
+                    {
+                        "attempt": 1,
+                        "status": "rejected",
+                        "reason": "Final IK validation failed in 31 frames",
+                        "quality": {"passes": True},
+                        "reference": "ref.json",
+                        "metrics": {"blocking_frames": 31},
+                    },
+                    {"attempt": 2, "status": "accepted"},
+                ],
+                "dataset": None,
+            }
+        )
+    )
+
+    monkeypatch.setattr(lab, "STATE_DIR", state_dir)
+    monkeypatch.setattr(lab, "_registry", {})
+    monkeypatch.setattr(lab, "_jobs", {})
+    app = FastAPI()
+    app.include_router(lab.router)
+    client = TestClient(app)
+
+    listed = client.get("/mocopi-recording/sessions").json()
+    assert len(listed) == 1
+    assert listed[0]["id"] == sid
+    assert listed[0]["saved_episodes"] == 1
+    assert listed[0]["editable_episodes"] == 2
+    assert listed[0]["attempted_episodes"] == 3
+    assert listed[0]["converted_episodes"] == 0
+    assert listed[0]["rejected_episodes"] == 2
+    assert isinstance(listed[0]["updated_at"], float)
+
+    # Refuse deletion while an active worker owns the session
+    monkeypatch.setitem(lab._registry, sid, SimpleNamespace(worker=SimpleNamespace(is_alive=lambda: True)))
+    assert client.delete(f"/mocopi-recording/sessions/{sid}").status_code == 409
+    assert sdir.exists()
+
+    # Allow clean removal once idle
+    monkeypatch.setitem(lab._registry, sid, SimpleNamespace(worker=SimpleNamespace(is_alive=lambda: False)))
+    res = client.delete(f"/mocopi-recording/sessions/{sid}")
+    assert res.status_code == 200
+    assert res.json() == {"deleted": sid}
+    assert not sdir.exists()
+    assert client.get("/mocopi-recording/sessions").json() == []
+    assert client.delete(f"/mocopi-recording/sessions/{sid}").status_code == 404
+    assert client.delete("/mocopi-recording/sessions/not-a-valid-id").status_code == 404

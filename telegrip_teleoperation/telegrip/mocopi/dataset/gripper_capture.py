@@ -94,8 +94,9 @@ def open_gripper_sources(settings, path, resources, *, sides=None, calibration=N
 
 
 class AccessoryRecorder:
-    def __init__(self, output, origin, abort, errors):
+    def __init__(self, output, origin, abort, errors, *, on_sample=None):
         self.output, self.origin, self.abort, self.errors = output, origin, abort, errors
+        self.on_sample = on_sample
         self.stop = threading.Event()
         self.threads = []
         self.streams = {}
@@ -127,7 +128,7 @@ class AccessoryRecorder:
                         try:
                             with writer:
                                 while not self.stop.is_set():
-                                    writer.record_frame(
+                                    recorded = writer.record_frame(
                                         source,
                                         origin=self.origin,
                                         earliest=earliest,
@@ -135,6 +136,8 @@ class AccessoryRecorder:
                                         shape=(metadata["height"], metadata["width"], 3),
                                         stop=self.stop,
                                     )
+                                    if recorded is not None and self.on_sample is not None:
+                                        self.on_sample(name, recorded[0]["timestamp_s"], recorded)
                         finally:
                             metadata.update(frames=writer.frames, writer=writer.stats())
                         return
@@ -146,10 +149,13 @@ class AccessoryRecorder:
                         if self.stop.is_set():
                             break
                         previous = stamp
+                        rel_stamp = stamp - self.origin
                         file.write(
-                            json.dumps({"timestamp_s": stamp - self.origin, **data}, allow_nan=False) + "\n"
+                            json.dumps({"timestamp_s": rel_stamp, **data}, allow_nan=False) + "\n"
                         )
                         metadata["frames"] += 1
+                        if self.on_sample is not None:
+                            self.on_sample(name, rel_stamp, data)
                         self.stop.wait(max(0, period - (time.monotonic() - start)))
             except Exception as exc:
                 self.errors.append(exc)

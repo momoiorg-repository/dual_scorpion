@@ -2,13 +2,16 @@
 
 import sys
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "telegrip_teleoperation"))
 pytest.importorskip("mujoco")
 from telegrip.mocopi.config import load_config
+from telegrip.mocopi.dataset.with_camera_cad import _origin
 from telegrip.mocopi.full_mujoco import FullMujocoSimulation, full_model_path
 from telegrip.mocopi.obstacles import load_obstacles, obstacles_sha256
 from telegrip.mocopi.posture import ArmPostureTarget, robot_arm_state
@@ -16,11 +19,42 @@ from telegrip.mocopi.posture import ArmPostureTarget, robot_arm_state
 CONFIG = Path(__file__).resolve().parents[2] / "config/mocopi/tracking.yaml"
 
 
+def test_with_camera_urdf_ros_and_mjcf_agree_on_fixed_tcp():
+    config = load_config(CONFIG)["robot"]
+    urdf_dir = Path(full_model_path(config)).parent.parent / "urdf"
+    joints = {joint.get("name"): joint for joint in ET.parse(urdf_dir / "scorpion.urdf").findall("joint")}
+    ros = {joint.get("name"): joint for joint in ET.parse(urdf_dir / "scorpion_ros.urdf").findall("joint")}
+    sim = FullMujocoSimulation({**config, "fixed_gripper_tcp": True}, gui=False)
+    try:
+        for side, suffix in (("left", "L"), ("right", "R")):
+            for q_deg in ([0] * 7, [10, -15, 20, -45, 12, 30, -10]):
+                base_from_tcp = np.eye(4)
+                for index in range(8):
+                    name = f"joint{index}_{suffix}"
+                    joint = joints[name]
+                    np.testing.assert_allclose(_origin(joint), _origin(ros[name]), atol=1e-12)
+                    assert ros[name].find("axis").get("xyz") == joint.find("axis").get("xyz")
+                    base_from_tcp = base_from_tcp @ _origin(joint)
+                    if index < 7:
+                        axis = np.fromstring(joint.find("axis").get("xyz"), sep=" ")
+                        base_from_tcp[:3, :3] = base_from_tcp[:3, :3] @ Rotation.from_rotvec(
+                            axis * np.deg2rad(q_deg[index])
+                        ).as_matrix()
+                p, quat = sim.arms[side].solver.fk_solver.compute(q_deg)
+                np.testing.assert_allclose(p, base_from_tcp[:3, 3], atol=1e-8)
+                np.testing.assert_allclose(Rotation.from_quat(quat).as_matrix(), base_from_tcp[:3, :3], atol=1e-8)
+    finally:
+        sim.close()
+
+
 def test_full_model_maps_cad_sides_and_fixes_gripper():
     simulation = FullMujocoSimulation(load_config(CONFIG)["robot"], gui=False)
     try:
         assert simulation.model.nq == 16
-        assert simulation.model.ncam == 2
+        assert simulation.model.ncam == 3
+        head = simulation.model.camera("c270")
+        np.testing.assert_array_equal(simulation.model.cam_resolution[head.id], [1280, 720])
+        assert simulation.model.body_weldid[head.bodyid[0]] == 0
         for side, suffix in (("left", "L"), ("right", "R")):
             expected = [simulation.model.joint(f"joint{i}_{suffix}").qposadr[0] for i in range(8)]
             np.testing.assert_array_equal(simulation.qpos_indices[side], expected)

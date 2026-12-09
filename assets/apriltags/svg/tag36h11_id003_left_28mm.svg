@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="35.000mm" height="42.000mm" viewBox="0 0 35.000 42.000">
+  <rect x="0" y="0" width="35.000" height="42.000" fill="#ffffff"/>
+  <rect x="0.1" y="0.1" width="34.800" height="34.800" fill="none" stroke="#bbbbbb" stroke-width="0.2" stroke-dasharray="1.5,1.5"/>
+  <rect x="3.5000" y="3.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="7.0000" y="3.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="10.5000" y="3.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="14.0000" y="3.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="17.5000" y="3.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="21.0000" y="3.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="24.5000" y="3.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="28.0000" y="3.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="3.5000" y="7.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="7.0000" y="7.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="10.5000" y="7.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="14.0000" y="7.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="24.5000" y="7.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="28.0000" y="7.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="3.5000" y="10.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="7.0000" y="10.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="14.0000" y="10.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="17.5000" y="10.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="28.0000" y="10.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="3.5000" y="14.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="10.5000" y="14.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="14.0000" y="14.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="21.0000" y="14.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="28.0000" y="14.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="3.5000" y="17.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="17.5000" y="17.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="21.0000" y="17.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="28.0000" y="17.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="3.5000" y="21.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="17.5000" y="21.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="21.0000" y="21.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="24.5000" y="21.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="28.0000" y="21.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="3.5000" y="24.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="10.5000" y="24.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="14.0000" y="24.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="28.0000" y="24.5000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="3.5000" y="28.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="7.0000" y="28.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="10.5000" y="28.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="14.0000" y="28.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="17.5000" y="28.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="21.0000" y="28.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="24.5000" y="28.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <rect x="28.0000" y="28.0000" width="3.5010" height="3.5010" fill="#000000"/>
+  <text x="17.500" y="39.800" font-family="sans-serif" font-size="3.2" text-anchor="middle" fill="#222222">ID 3 · left · 28mm</text>
+</svg>

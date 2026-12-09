@@ -8,6 +8,8 @@ export interface StartInferenceRequest {
   task: string;
   cameras: Record<string, CameraRequest>;
   duration_s: number;
+  move_to_start_pose?: boolean;
+  return_to_initial_position?: boolean;
 }
 
 export interface InferenceStatus {

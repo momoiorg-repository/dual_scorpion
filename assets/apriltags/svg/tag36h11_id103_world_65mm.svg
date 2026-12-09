@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="81.250mm" height="88.250mm" viewBox="0 0 81.250 88.250">
+  <rect x="0" y="0" width="81.250" height="88.250" fill="#ffffff"/>
+  <rect x="0.1" y="0.1" width="81.050" height="81.050" fill="none" stroke="#bbbbbb" stroke-width="0.2" stroke-dasharray="1.5,1.5"/>
+  <rect x="8.1250" y="8.1250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="16.2500" y="8.1250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="24.3750" y="8.1250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="32.5000" y="8.1250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="40.6250" y="8.1250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="48.7500" y="8.1250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="56.8750" y="8.1250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="65.0000" y="8.1250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="8.1250" y="16.2500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="32.5000" y="16.2500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="40.6250" y="16.2500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="56.8750" y="16.2500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="65.0000" y="16.2500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="8.1250" y="24.3750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="16.2500" y="24.3750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="40.6250" y="24.3750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="48.7500" y="24.3750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="65.0000" y="24.3750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="8.1250" y="32.5000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="32.5000" y="32.5000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="40.6250" y="32.5000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="56.8750" y="32.5000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="65.0000" y="32.5000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="8.1250" y="40.6250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="24.3750" y="40.6250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="32.5000" y="40.6250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="56.8750" y="40.6250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="65.0000" y="40.6250" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="8.1250" y="48.7500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="24.3750" y="48.7500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="40.6250" y="48.7500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="48.7500" y="48.7500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="65.0000" y="48.7500" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="8.1250" y="56.8750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="16.2500" y="56.8750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="40.6250" y="56.8750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="48.7500" y="56.8750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="65.0000" y="56.8750" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="8.1250" y="65.0000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="16.2500" y="65.0000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="24.3750" y="65.0000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="32.5000" y="65.0000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="40.6250" y="65.0000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="48.7500" y="65.0000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="56.8750" y="65.0000" width="8.1260" height="8.1260" fill="#000000"/>
+  <rect x="65.0000" y="65.0000" width="8.1260" height="8.1260" fill="#000000"/>
+  <text x="40.625" y="86.050" font-family="sans-serif" font-size="3.2" text-anchor="middle" fill="#222222">ID 103 · world · 65mm</text>
+</svg>

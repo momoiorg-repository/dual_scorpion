@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Bot,
   ChevronLeft,
   ChevronRight,
   Grid2X2,
@@ -17,6 +18,32 @@ import FilmStrip from "./FilmStrip";
 import ScorpionEpisodeViewer from "./ScorpionEpisodeViewer";
 import MotionTrace from "./MotionTrace";
 import ReplayButton from "./ReplayButton";
+import HardwareReplayDialog from "@/components/recording/HardwareReplayDialog";
+
+const UrdfViewer = lazy(() => import("@/components/UrdfViewer"));
+
+type SimReplayResult = {
+  repo_id: string;
+  episode_index: number;
+  frames: number;
+  fps: number;
+  collision_frames: number;
+  max_joint_step_deg: number;
+  max_joint_vel_deg_s: number;
+  left_span_xy_mm: number;
+  right_span_xy_mm: number;
+  has_video: boolean;
+  render_note?: string | null;
+  joint_frames: { robot_model?: string; joints: Record<string, number>; motor_positions: Record<string, number> }[];
+};
+
+type SimReplayState = {
+  job_id: string;
+  status: string;
+  error?: string;
+  video_url?: string | null;
+  result?: SimReplayResult;
+};
 
 const RATES = [0.5, 1, 2] as const;
 type Rate = (typeof RATES)[number];
@@ -32,13 +59,199 @@ interface EpisodeViewerProps {
   detail: EpisodeDetail;
   onNavigate: (episodeIndex: number) => void;
   simulationOnly?: boolean;
+  onHardwareReplay?: () => void;
 }
 
-const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigate, simulationOnly = false }) => {
-  const { baseUrl } = useApi();
+const EpisodeViewer: React.FC<EpisodeViewerProps> = ({
+  repoId,
+  detail,
+  onNavigate,
+  simulationOnly = false,
+  onHardwareReplay,
+}) => {
+  const { baseUrl, fetchWithHeaders } = useApi();
+  const fetcher = useCallback(
+    (input: RequestInfo | URL, init?: RequestInit) =>
+      fetchWithHeaders ? fetchWithHeaders(input, init) : fetch(input, init),
+    [fetchWithHeaders],
+  );
+  const jsonApi = useCallback(
+    async <T,>(path: string, body?: unknown): Promise<T> => {
+      const response = await fetcher(
+        baseUrl + path,
+        body === undefined
+          ? undefined
+          : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(typeof data?.detail === "string" ? data.detail : JSON.stringify(data));
+      return data as T;
+    },
+    [baseUrl, fetcher],
+  );
   const cams = detail.cameras;
   const hasScorpionState = ["dual_scorpion_follower", "so101_dual_follower", "dual_scorpion_kinematic"]
     .includes(detail.robot_type ?? "");
+  const isKinematicDataset = detail.robot_type === "dual_scorpion_kinematic";
+
+  const [simJob, setSimJob] = useState<SimReplayState | null>(null);
+  const [simPlaying, setSimPlaying] = useState(false);
+  const [simFrame, setSimFrame] = useState(0);
+  const [simError, setSimError] = useState("");
+  const [hwLocateError, setHwLocateError] = useState("");
+  const [hwSource, setHwSource] = useState<{ session_id: string; attempt: number } | null>(null);
+
+  const startSimReplay = useCallback(async () => {
+    setSimError("");
+    setSimPlaying(false);
+    setSimFrame(0);
+    try {
+      const robotName = localStorage.getItem("lelab.selectedRobot");
+      const started = await jsonApi<SimReplayState>("/dataset-sim-replay", {
+        repo_id: repoId,
+        episode_index: detail.episode_index,
+        robot_name: robotName || null,
+      });
+      setSimJob(started);
+    } catch (err) {
+      setSimError(err instanceof Error ? err.message : String(err));
+    }
+  }, [jsonApi, repoId, detail.episode_index]);
+
+  const startDatasetHardwareReplay = useCallback(async () => {
+    setHwLocateError("");
+    if (onHardwareReplay) {
+      onHardwareReplay();
+      return;
+    }
+    try {
+      const found = await jsonApi<{ found: boolean; session_id?: string; attempt?: number }>(
+        "/mocopi-recording/datasets/locate-hardware-source",
+        { repo_id: repoId, episode_index: detail.episode_index },
+      );
+      if (found.found && found.session_id != null && found.attempt != null) {
+        setHwSource({ session_id: found.session_id, attempt: found.attempt });
+      } else {
+        setHwLocateError(
+          "この CAD 角度データセット (dual_scorpion_kinematic) には直接の録画元 Plan が紐づいていません。「ACT 学習用 Follower Dataset も一括作成する」または「ACT 学習用変換」で -follower 版を作成して開くと、そのまま「Play on robot（実機再生）」で再生できます。",
+        );
+      }
+    } catch (err) {
+      setHwLocateError(err instanceof Error ? err.message : String(err));
+    }
+  }, [onHardwareReplay, jsonApi, repoId, detail.episode_index]);
+
+  useEffect(() => {
+    if (!simJob || simJob.status !== "running") return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void jsonApi<SimReplayState>(`/dataset-sim-replay/${simJob.job_id}`)
+        .then(next => {
+          if (cancelled) return;
+          setSimJob(next);
+          if (next.status === "completed") {
+            setSimFrame(0);
+            setSimPlaying(true);
+            window.clearInterval(timer);
+          } else if (next.status === "failed") {
+            setSimError(next.error ?? "MuJoCo SIM 再生に失敗しました");
+            window.clearInterval(timer);
+          }
+        })
+        .catch(err => {
+          if (!cancelled) setSimError(err instanceof Error ? err.message : String(err));
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [simJob, jsonApi]);
+
+  const simFramesLen = simJob?.result?.joint_frames?.length ?? 0;
+  const simFps = simJob?.result?.fps ?? 30;
+  useEffect(() => {
+    if (!simPlaying || simFramesLen <= 1) return;
+    const intervalMs = Math.max(15, Math.round(1000 / Math.max(simFps, 1)));
+    const timer = window.setInterval(() => {
+      setSimFrame(old => (old + 1) % simFramesLen);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [simPlaying, simFramesLen, simFps]);
+
+  const simReplayPanel = (simJob || simError || hwLocateError) && (
+    <div className="space-y-3 rounded-lg border border-sky-900/60 bg-gray-950/90 p-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-sky-200">
+          データセット SIM 再生（MuJoCo シミュレーション検証）
+        </span>
+        {simJob && (
+          <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => { setSimJob(null); setSimPlaying(false); }}>
+            SIMパネルを閉じる
+          </Button>
+        )}
+      </div>
+      {simError && <p role="alert" className="text-red-400">{simError}</p>}
+      {hwLocateError && <p role="alert" className="text-amber-300">{hwLocateError}</p>}
+      {simJob?.status === "running" && (
+        <div className="flex items-center gap-2 text-gray-300">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          MuJoCo 物理モデルで軌道・接触検証と動画生成中…
+        </div>
+      )}
+      {simJob?.status === "completed" && simJob.result && (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap gap-4 text-gray-300">
+            <span>フレーム数: <b>{simJob.result.frames}</b> ({simJob.result.fps} FPS)</span>
+            <span className={simJob.result.collision_frames ? "text-red-400" : "text-emerald-400"}>
+              接触フレーム: <b>{simJob.result.collision_frames}</b>
+            </span>
+            <span>左TCP移動: <b>{simJob.result.left_span_xy_mm} mm</b></span>
+            <span>右TCP移動: <b>{simJob.result.right_span_xy_mm} mm</b></span>
+            <span>最大関節速度: <b>{simJob.result.max_joint_vel_deg_s} °/s</b></span>
+          </div>
+          {simJob.result.render_note && <p className="text-muted-foreground">{simJob.result.render_note}</p>}
+          <div className="grid gap-3 lg:grid-cols-2">
+            {simJob.video_url && (
+              <video
+                controls
+                autoPlay
+                loop
+                className="w-full rounded border border-gray-800 bg-black"
+                src={baseUrl + simJob.video_url}
+              />
+            )}
+            <div className={simJob.video_url ? "space-y-2" : "col-span-full space-y-2"}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSimPlaying(p => !p)}>
+                  {simPlaying ? "3D再生を停止" : "3D再生を開始"}
+                </Button>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(simFramesLen - 1, 0)}
+                  value={simFrame}
+                  onChange={e => { setSimPlaying(false); setSimFrame(Number(e.target.value)); }}
+                  className="flex-1 accent-sky-500"
+                  aria-label="SIM再生フレーム"
+                />
+                <span className="tabular-nums text-gray-400">{simFrame} / {Math.max(simFramesLen - 1, 0)}</span>
+              </div>
+              <div className="h-[300px] overflow-hidden rounded border border-gray-800">
+                <Suspense fallback={<p className="p-3 text-gray-400">3Dモデル読込中…</p>}>
+                  <UrdfViewer
+                    pinBundledModel
+                    robotModel="dual_scorpion"
+                    recordedFrame={simJob.result.joint_frames[simFrame]}
+                  />
+                </Suspense>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   const [activeCam, setActiveCam] = useState<string>(cams[0]?.name ?? "");
   const [showAll, setShowAll] = useState(false);
@@ -210,14 +423,56 @@ const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigat
     return (
       <div className="space-y-3">
         <p className="rounded-lg border border-gray-800 p-4 text-sm text-gray-400">
-          This episode has no camera videos on disk.
+          This episode has no camera videos on disk.（ディスク上にカメラ映像がありません）
         </p>
         {hasScorpionState && (
           <>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void startSimReplay()}
+                disabled={simJob?.status === "running"}
+                className="h-7 gap-1.5 border-sky-800 bg-sky-950/40 text-xs text-sky-200 hover:bg-sky-900/60"
+              >
+                <Play className="h-3 w-3" />
+                SIM 再生 (MuJoCo)
+              </Button>
+              {(onHardwareReplay || isKinematicDataset) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void startDatasetHardwareReplay()}
+                  className="h-7 gap-1.5 border-gray-800 bg-gray-950 text-xs text-gray-200 hover:bg-gray-900"
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                  実機再生 (Real Robot)
+                </Button>
+              ) : !simulationOnly && (
+                <ReplayButton
+                  repoId={repoId}
+                  episodeIndex={detail.episode_index}
+                  onStart={playFromStart}
+                  onEnd={pauseFootage}
+                />
+              )}
+            </div>
+            {simReplayPanel}
             <input type="range" min={0} max={Math.max(detail.length - 1, 0)} value={currentFrame}
               onChange={(event) => setCurrentFrame(Number(event.target.value))} aria-label="Scrub episode" />
             <ScorpionEpisodeViewer repoId={repoId} episode={detail.episode_index} frameIndex={currentFrame} simulationOnly={simulationOnly} />
           </>
+        )}
+        {hwSource && (
+          <HardwareReplayDialog
+            api={jsonApi}
+            baseUrl={baseUrl}
+            session={hwSource.session_id}
+            attempt={hwSource.attempt}
+            close={() => setHwSource(null)}
+          />
         )}
       </div>
     );
@@ -260,13 +515,41 @@ const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigat
           </Button>
         )}
 
-        <div className="ml-auto flex items-center gap-2">
-          {!simulationOnly && <ReplayButton
-            repoId={repoId}
-            episodeIndex={detail.episode_index}
-            onStart={playFromStart}
-            onEnd={pauseFootage}
-          />}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {hasScorpionState && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void startSimReplay()}
+              disabled={simJob?.status === "running"}
+              className="h-7 gap-1.5 border-sky-800 bg-sky-950/40 text-xs text-sky-200 hover:bg-sky-900/60"
+            >
+              <Play className="h-3 w-3" />
+              SIM 再生 (MuJoCo)
+            </Button>
+          )}
+          {(onHardwareReplay || (hasScorpionState && isKinematicDataset)) ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void startDatasetHardwareReplay()}
+              className="h-7 gap-1.5 border-gray-800 bg-gray-950 text-xs text-gray-200 hover:bg-gray-900"
+            >
+              <Bot className="h-3.5 w-3.5" />
+              実機再生 (Real Robot)
+            </Button>
+          ) : (
+            !simulationOnly && (
+              <ReplayButton
+                repoId={repoId}
+                episodeIndex={detail.episode_index}
+                onStart={playFromStart}
+                onEnd={pauseFootage}
+              />
+            )
+          )}
           <div className="flex rounded-md border border-gray-800 bg-gray-950 p-0.5">
             {RATES.map((r) => (
               <button
@@ -400,8 +683,20 @@ const EpisodeViewer: React.FC<EpisodeViewerProps> = ({ repoId, detail, onNavigat
         </span>
       </div>
 
+      {simReplayPanel}
+
       {hasScorpionState && (
         <ScorpionEpisodeViewer repoId={repoId} episode={detail.episode_index} frameIndex={currentFrame} simulationOnly={simulationOnly} />
+      )}
+
+      {hwSource && (
+        <HardwareReplayDialog
+          api={jsonApi}
+          baseUrl={baseUrl}
+          session={hwSource.session_id}
+          attempt={hwSource.attempt}
+          close={() => setHwSource(null)}
+        />
       )}
 
       <MotionTrace

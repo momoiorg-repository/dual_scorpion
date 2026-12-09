@@ -383,6 +383,10 @@ Apache License 2.0 (see `LICENSE`). Use the assets freely within the terms, and 
 
 ## Mocopi と HumanGripper の物体操作データ
 
+Leader を使わない Cube 実験では、LeLab の **Recording → Mocopi, HumanGripper or MuJoCo recording → 統合スタジオ** を開きます。固定 Head Camera と筐体 AprilTag だけの Mode C から始め、同じ生データで IK や校正を比較できます。左右の WT901BLECL を登録すると視覚慣性融合を利用でき、Mode E では共通座標に登録した mocopi を腕の姿勢に使います。[光学収録と評価の操作手順](docs/human_gripper_optical_tracking.md)
+
+現在の With Camera モデルでは、G-Fun フレーム、SGF-0265 接続部、C270 用マウントと衝突形状が更新されています。旧 Cube 収録の生データ、IK ターゲット、Dataset FK を比較した結果は [検証報告](docs/human_gripper_tracking_validation.md) にまとめています。[モデルと生成元](dual_scorpion_Full_urdf/README.md)
+
 ワークスペースのインストール後、仮想環境を有効にすると `mocopi-dataset --help` と `mocopi-track --help` を直接実行できます。左右の単体モーターには `lerobot-setup-motors` と `lerobot-calibrate` を使います。
 
 ### With Camera 版の片腕 Cube Quick Start
@@ -414,4 +418,4 @@ Apache License 2.0 (see `LICENSE`). Use the assets freely within the terms, and 
 
 `lelab` の **Recording → Mocopi, HumanGripper or MuJoCo recording** で収録方式を選びます。100エピソードの設定、基準点検証、撮り直しと再開、単一 LeRobot Dataset への変換、動画・16チャンネルのレビューは [LeLab 収録ガイド](docs/lelab_human_gripper_recording.md) を参照してください。
 
-Mocopi と HumanGripper の **Physical cameras** では Head と左右 Wrist のカメラを個別に設定し、収録前の3台同時テストで実効FPSと同期を確認できます。[カメラ設定と同期品質の見方](docs/lelab_human_gripper_recording.md#物理カメラの設定と同時テスト)
+Mocopi と HumanGripper の **Physical cameras → 映像でカメラを選ぶ** では、プレビューから Head と左右 Wrist を割り当て、3台同時テストで実効FPSと同期を確認できます。[カメラ設定と同期品質の見方](docs/lelab_human_gripper_recording.md#物理カメラの設定と同時テスト)

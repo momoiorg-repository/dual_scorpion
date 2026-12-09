@@ -47,7 +47,7 @@ jobs:
                 lelab/frontend/*)
                   frontend=true
                   ;;
-                lelab/lelab/*|lelab/tests/*|tests/*|telegrip_teleoperation/*|config/*|dual_scorpion_Full_urdf/*|setup.py|MANIFEST.in)
+                lelab/lelab/*|lelab/tests/*|tests/*|telegrip_teleoperation/*|config/*|dual_scorpion_Full_urdf/*|assets/apriltags/*|setup.py|MANIFEST.in)
                   python=true
                   ;;
               esac
@@ -124,7 +124,7 @@ jobs:
             tests/policies/pi0_pi05/test_pi05_training_time_rtc.py
             tests/teleoperators/test_mocopi*.py
           )
-          for optional in tests/teleoperators/test_agent_harness.py tests/remote_policy; do
+          for optional in tests/teleoperators/{test_agent_harness,test_apriltag_and_vision_cal,test_evaluation_and_pipeline_v2,test_imu_fusion_and_modes,test_phase1_audit,test_temporal_ik}.py tests/remote_policy; do
             if [[ -e "$optional" ]]; then
               tests+=("$optional")
             fi

@@ -79,7 +79,7 @@ const EditDataset = () => {
     error: detailError,
   } = useEpisodeDetail(repoId, episodeIndex);
 
-  const { selectedRecord } = useRobots();
+  const { selectedRecord, selectedName, availableNames = [], selectRobot } = useRobots();
   const recording = useRecording(selectedRecord);
   // LeRobot only appends episodes recorded with the same robot at the same fps,
   // and LeLab records with the SO-101 follower.
@@ -212,7 +212,23 @@ const EditDataset = () => {
             Browse dataset
           </h1>
 
-          <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+          <div className="ml-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            {availableNames.length > 0 && selectRobot && (
+              <label className="flex items-center gap-1.5 text-xs text-gray-400">
+                <span>Robot:</span>
+                <select
+                  aria-label="Replay robot"
+                  value={selectedName ?? ""}
+                  onChange={(e) => selectRobot(e.target.value)}
+                  className="h-9 rounded-md border border-gray-800 bg-gray-950 px-2.5 text-xs text-white"
+                >
+                  <option value="" disabled>Select robot…</option>
+                  {availableNames.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="w-full sm:w-[380px]">
               <DatasetPicker
                 datasets={datasets}

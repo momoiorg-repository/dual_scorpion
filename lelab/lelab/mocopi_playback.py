@@ -146,7 +146,7 @@ def _comparison_plan(manager, row, raw, cache, calibration_path):
         raise ValueError("Changing the calibration requires a synchronized take and its reference")
     calibration = gripper_bundle.load_calibration(calibration_path, manager.config)
     closure = calibration.get("gripper_closure") or {}
-    mode = "hand-6dof"
+    mode = "trajectory-opt"
     if closure.get("source_calibration_id") == manager.calibration_id and manager.settings.ik_mode != "default":
         mode = manager.settings.ik_mode
     identity = gripper_bundle.signature(

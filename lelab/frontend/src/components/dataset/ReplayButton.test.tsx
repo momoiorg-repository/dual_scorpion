@@ -86,6 +86,12 @@ test("hidden until a calibrated robot is selected", async () => {
   expect(host.querySelector("button")).toBeNull();
 });
 
+test("follower-only valid robot shows Play on robot even if leader is unconfigured", async () => {
+  robot.current = { ...calibrated, is_clean: false, follower_is_clean: true };
+  await mount();
+  expect(button("Play on robot")?.disabled).toBe(false);
+});
+
 test("a replay already running stays stoppable without a selected robot", async () => {
   robot.current = null;
   backend.active = true;

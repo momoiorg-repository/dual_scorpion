@@ -11,10 +11,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from ..full_mujoco import FullMujocoSimulation
+from ..ik_temporal import Temporal7DoFIK, TemporalIKConfig, optimize_episode_trajectory
 from ..obstacles import load_obstacles
 from ..posture import ArmPostureRetarget
 from . import gripper_bundle as bundle
-from .contact_ik import CollisionDistance, ContactIK, contact_details, swept_contact
+from .contact_ik import CollisionDistance, ContactIK, contact_details, set_angles, swept_contact
 from .gripper_calibration import BONES, SIDES, errors, interval, map_gripper, nominal_gripper_inverted
 from .replay import _align_initial_targets
 from .session import (
@@ -33,6 +34,8 @@ DATASET_SCHEMA = "dual_scorpion.human_gripper.dataset.v1"
 PLAN_SCHEMA = "dual_scorpion.human_gripper.plan.v1"
 IK_MODES = ("default", "position-only", "hand-6dof", "hand-6dof-upper-arm")
 COLLISION_IK = "collision-aware"
+TEMPORAL_IK_MODES = ("temporal-7dof", "trajectory-opt")
+SUPPORTED_IK_MODES = (*IK_MODES, COLLISION_IK, *TEMPORAL_IK_MODES)
 ROBOT_ORDER = ("right", "left")
 JOINTS = [
     name
@@ -214,7 +217,152 @@ def make_plan(
     active=SIDES,
     park=None,
     measure_clearance=False,
+    joint_limits_by_side=None,
 ):
+    if mode in TEMPORAL_IK_MODES:
+        robot = {
+            **config["robot"],
+            "fixed_gripper_tcp": True,
+            "start_pose": config["robot"].get("retarget_start_pose", config["robot"]["start_pose"]),
+            "max_joint_step_deg": config["robot"].get("preview_max_joint_step_deg", 20.0),
+        }
+        sim = FullMujocoSimulation(robot, gui=False, obstacles=obstacles)
+        clearance = CollisionDistance(sim) if measure_clearance else None
+        inactive = set(SIDES) - set(active)
+        parked = {side: np.asarray(park, dtype=float) for side in inactive}
+        parked_targets = {}
+        for side, q in parked.items():
+            p, r = sim.arms[side].solver.fk_solver.compute(q)
+            target = np.eye(4)
+            target[:3, 3], target[:3, :3] = p, Rotation.from_quat(r).as_matrix()
+            parked_targets[side] = target
+        anchor = None
+        posture_maps = {}
+        targets_seq, elbows_seq, grippers_seq = [], [], []
+        try:
+            for sample in samples:
+                bones = sample["bones"]
+                if sample["index"] == 0:
+                    anchor = bundle.neutral_anchor(calibration, bones)
+                    for side in active:
+                        shoulder, elbow = LANDMARKS[side]
+                        arm = sim.arms[side]
+                        world_rot = (
+                            anchor[side][0][:3, :3]
+                            if anchor is not None and side in anchor
+                            else np.asarray(calibration["robot_from_world"])[:3, :3]
+                        )
+                        posture_maps[side] = ArmPostureRetarget(
+                            bones[shoulder],
+                            bones[elbow],
+                            arm.solver.arm_state(arm.last_valid_target),
+                            world_rot,
+                            gain=config["retarget"]["arm_posture_gain"],
+                        )
+                targets_seq.append({**bundle.absolute_targets(bones, calibration, anchor=anchor), **parked_targets})
+                elbows_seq.append(
+                    {side: mapping.target(*(bones[k] for k in LANDMARKS[side])).elbow for side, mapping in posture_maps.items()}
+                )
+                grippers_seq.append({side: sample["grippers"][side]["joint_deg"] for side in active})
+
+            ik_cfg = TemporalIKConfig(
+                position_tolerance_m=float(robot["position_tolerance_m"]),
+                orientation_tolerance_deg=float(robot.get("ik_orientation_tolerance_deg", 15)),
+                max_joint_step_deg=float(robot["max_joint_step_deg"]),
+                joint_limits_by_side=joint_limits_by_side,
+            )
+            begin = time.perf_counter()
+            if mode == "trajectory-opt":
+                step_results = optimize_episode_trajectory(
+                    sim, float(fps), targets_seq, active_sides=active, elbows_seq=elbows_seq, grippers_seq=grippers_seq, parked_deg=parked, config=ik_cfg
+                )
+            else:
+                solver = Temporal7DoFIK(sim, float(fps), active_sides=active, config=ik_cfg)
+                try:
+                    step_results = [
+                        solver.step(
+                            targets_seq[k],
+                            elbows=elbows_seq[k],
+                            grippers_deg=grippers_seq[k],
+                            parked_deg=parked,
+                            is_initial=(k == 0),
+                        )
+                        for k in range(len(samples))
+                    ]
+                finally:
+                    solver.close()
+            total_s = time.perf_counter() - begin
+            frames = []
+            for k, (sample, step) in enumerate(zip(samples, step_results, strict=True)):
+                bones = sample["bones"]
+                joints = step["joints_deg"]
+                set_angles(sim, joints)
+                actual = _preview_angles(sim, joints)
+                hits = step["collisions"]
+                collision = {"count": len(hits), "contacts": hits}
+                if clearance is not None:
+                    collision["minimum_distance_m"] = clearance.measure(hits)
+                arms = {}
+                for side in SIDES:
+                    desired = _pose_vector(targets_seq[k][side])
+                    angular = (
+                        Rotation.from_quat(actual[side][3:]).inv() * Rotation.from_quat(desired[3:])
+                    ).magnitude()
+                    shoulder, elbow, _ = sim.arms[side].solver.arm_state(joints[side])
+                    hs, he = (bones[key][:3, 3] for key in LANDMARKS[side])
+                    human_dir = np.asarray(calibration["robot_from_world"])[:3, :3] @ (he - hs)
+                    human_elbow = (calibration["robot_from_world"] @ np.r_[he, 1])[:3]
+                    robot_dir = elbow - shoulder
+                    angular_arm = np.rad2deg(
+                        np.arccos(
+                            np.clip(
+                                human_dir
+                                @ robot_dir
+                                / max(np.linalg.norm(human_dir) * np.linalg.norm(robot_dir), 1e-12),
+                                -1,
+                                1,
+                            )
+                        )
+                    )
+                    diag = step["arms"][side]
+                    arms[side] = {
+                        "valid": bool(diag["valid"]),
+                        "ik_status": diag["ik_status"],
+                        "failure_kind": diag["failure_kind"],
+                        "workspace_clamped": False,
+                        "joint_deg": np.asarray(joints[side]).tolist(),
+                        "target_pose": desired.tolist(),
+                        "fk_pose": actual[side].tolist(),
+                        "position_error_m": float(np.linalg.norm(actual[side][:3] - desired[:3])),
+                        "orientation_error_deg": float(np.rad2deg(angular)),
+                        "upper_arm_direction_error_deg": float(angular_arm),
+                        "elbow_error_m": float(np.linalg.norm(elbow - human_elbow)),
+                    }
+                frames.append(
+                    {
+                        **{key: val for key, val in sample.items() if key != "bones"},
+                        "world_bones": {key: value.tolist() for key, value in bones.items()},
+                        "arms": arms,
+                        "collision": collision,
+                        "swept_contact": step["swept_contact"],
+                        "collision_ik": None,
+                        "ik_time_s": total_s / max(len(samples), 1),
+                    }
+                )
+            return {
+                "schema": PLAN_SCHEMA,
+                "fps": fps,
+                "mode": mode,
+                "calibration_id": calibration["calibration_id"],
+                "robot": calibration["robot"],
+                "obstacles": sim.obstacles,
+                "active_sides": list(active),
+                **({"model_provenance": calibration["model_provenance"]} if "model_provenance" in calibration else {}),
+                "frames": frames,
+            }
+        finally:
+            sim.close()
+
     base_mode = "hand-6dof-upper-arm" if mode == COLLISION_IK else mode
     robot = {
         **config["robot"],
@@ -613,11 +761,15 @@ def run(
     output=None,
     repo_id=None,
     compare=False,
+    include_temporal=False,
+    compare_modes=None,
     side=None,
     park=None,
     strict_sync=None,
     phases_path=None,
     mocopi_gap_s=None,
+    progress_callback=None,
+    joint_limits_by_side=None,
 ):
     session = Session(raw)
     calibration = bundle.load_calibration(calibration_path, config)
@@ -674,7 +826,17 @@ def run(
             ):
                 raise ValueError("Each phase must fall within the exported task's timestamp_s range")
     reports = {}
-    for name in (*IK_MODES, COLLISION_IK) if compare else (mode,):
+    if compare and compare_modes is not None:
+        selected_modes = tuple(dict.fromkeys(compare_modes))
+        if not selected_modes or any(item not in SUPPORTED_IK_MODES for item in selected_modes):
+            raise ValueError("Select supported IK modes for comparison")
+        iter_modes = selected_modes
+    else:
+        default_compare = SUPPORTED_IK_MODES if include_temporal else (*IK_MODES, COLLISION_IK)
+        iter_modes = default_compare if compare else (mode,)
+    for index, name in enumerate(iter_modes):
+        if progress_callback is not None:
+            progress_callback(index, len(iter_modes), name, "solving")
         plan = make_plan(
             config,
             samples,
@@ -685,6 +847,7 @@ def run(
             active=active,
             park=park,
             measure_clearance=compare,
+            joint_limits_by_side=joint_limits_by_side,
         )
         metrics = plan_metrics(plan, phases)
         rejected = _blocking_reasons(plan, config)
@@ -699,6 +862,8 @@ def run(
         )
         bundle.write_new_json(directory / f"{name}.plan.json", plan)
         reports[name] = {**metrics, "blocking_frames": len({row["frame"] for row in rejected})}
+        if progress_callback is not None:
+            progress_callback(index + 1, len(iter_modes), name, "done")
         if output is not None:
             if rejected:
                 bundle.write_new_json(directory / "summary.json", reports)

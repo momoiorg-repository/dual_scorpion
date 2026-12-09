@@ -82,7 +82,7 @@ function PivotSketch({ cue, vertical = false }: { cue: number; vertical?: boolea
 
 export default function TablePivotWizard({
   open, setOpen, initialSide, initialReference, api, baseUrl, status, blocked, captureError, capture,
-  stop, continueCalibration, initialMode = "pivot", defaultPivotProfile = "strict", defaultDeskMode = "desk_5pt", tracking, applyCalibration,
+  stop, continueCalibration, initialMode = "pivot", defaultPivotProfile = "strict", defaultDeskMode = "desk_5pt", defaultOffsetMode, tracking, applyCalibration,
 }: {
   open: boolean; setOpen: (open: boolean) => void; initialSide: Side; initialReference: string; api: Api;
   baseUrl: string; status: RawStatus | null; blocked: boolean; captureError: string;
@@ -92,6 +92,7 @@ export default function TablePivotWizard({
   initialMode?: "stationary" | "pivot";
   defaultPivotProfile?: PivotProfile;
   defaultDeskMode?: DeskCalibrationMode;
+  defaultOffsetMode?: "pivot" | "manual";
   tracking?: StationaryTrackingDefaults;
   applyCalibration?: (applied: AppliedStationaryCalibration) => void;
 }) {
@@ -227,27 +228,27 @@ export default function TablePivotWizard({
   const guideImage = baseUrl + root + "/jobs/" + guideId + "/files/cad/" + arm + "-contact.png";
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[92vh] max-w-[min(96vw,62rem)] gap-4 overflow-y-auto overflow-x-hidden">
+      <DialogContent className="max-h-[92vh] max-w-[min(96vw,74rem)] gap-4 overflow-y-auto overflow-x-hidden">
         <DialogHeader className="min-w-0 pr-8">
-          <DialogTitle>HumanGripper 机上校正ガイド</DialogTitle>
+          <DialogTitle>HumanGripper 机上校正ガイド（TCP 実測・姿勢合わせ）</DialogTitle>
           <DialogDescription>
             {mode === "stationary"
-              ? "Step 2：基準姿勢で構えてボタンを押す（または机5点タッチ）ことで、収録用の Calibration JSON を作成します。"
-              : "Step 1：固定指の先端を確認し、25秒の Pivot テイクを2本撮ります。"}
+              ? "手首〜TCP までの長さを定規で測って入力し、基準姿勢で構えてボタンを押すだけで収録用 Calibration JSON を作成します。"
+              : "[開発中 / 旧方式] 固定指の先端を固定して 25秒の Pivot スイープを 2 本収録します。通常は「シンプル校正（定規手測定）」をご利用ください。"}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap gap-2" role="tablist" aria-label="校正方式">
-          <Button type="button" size="sm" role="tab" aria-selected={mode === "pivot"}
-            variant={mode === "pivot" ? "default" : "outline"}
-            disabled={active || stationaryActive}
-            onClick={() => { setMode("pivot"); setError(""); }}>
-            1. 支点 Pivot 校正（25秒・Mocopi対応）
-          </Button>
           <Button type="button" size="sm" role="tab" aria-selected={mode === "stationary"}
             variant={mode === "stationary" ? "default" : "outline"}
             disabled={active || stationaryActive}
             onClick={() => { setMode("stationary"); setError(""); }}>
-            2. 机の位置と向き合わせ（Calibration JSON 作成）
+            シンプル校正（定規実測＋姿勢合わせ · 推奨）
+          </Button>
+          <Button type="button" size="sm" role="tab" aria-selected={mode === "pivot"}
+            variant={mode === "pivot" ? "default" : "outline"}
+            disabled={active || stationaryActive}
+            onClick={() => { setMode("pivot"); setError(""); }}>
+            [開発中 / 旧方式] 支点 Pivot 校正（25秒スイープ）
           </Button>
         </div>
 
@@ -264,6 +265,7 @@ export default function TablePivotWizard({
             tracking={tracking}
             initialPivotPairs={completedPivots}
             defaultDeskMode={defaultDeskMode}
+            defaultOffsetMode={defaultOffsetMode}
             onActiveChange={setStationaryActive}
             onApplied={applied => {
               applyCalibration?.(applied);

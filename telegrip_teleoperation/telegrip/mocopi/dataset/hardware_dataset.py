@@ -3974,3 +3974,474 @@ def export_ft_dataset(
         json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
     return manifest
+
+
+def _follower_gripper_curve_from_sources(side, document, limits_doc):
+    from .gripper_calibration import _curve
+
+    if isinstance(limits_doc, dict):
+        row = (limits_doc.get("sides") or {}).get(side)
+        if isinstance(row, dict) and row.get("cad_deg_to_follower_percent"):
+            return _curve(row["cad_deg_to_follower_percent"])
+    endpoints = (document.get("view_gripper_deg") or {}).get(side)
+    if isinstance(endpoints, dict):
+        closed = endpoints.get("closed")
+        opened = endpoints.get("open")
+        if _is_finite_number(closed) and _is_finite_number(opened) and abs(float(opened) - float(closed)) > 1e-6:
+            c_deg, o_deg = float(closed), float(opened)
+            return np.asarray(sorted([(c_deg, 0.0), (o_deg, 100.0)], key=lambda item: item[0]), dtype=float)
+    default_pair = (-45.0, 0.0) if side == "right" else (0.0, -45.0)
+    return np.asarray(
+        sorted([(default_pair[0], 0.0), (default_pair[1], 100.0)], key=lambda item: item[0]),
+        dtype=float,
+    )
+
+
+def _map_cad_16_to_follower_16(vec_dict, document, gripper_curves):
+    from .gripper_calibration import _interpolate
+
+    out = []
+    for side in JOINT_SIDES:
+        arm_cad = np.asarray([vec_dict[f"{side}_{j}.pos"] for j in JOINTS], dtype=float)
+        arm_motor = map_joints(document, side, arm_cad)
+        grip_cad = float(vec_dict[f"{side}_gripper.pos"])
+        grip_pct = float(np.clip(_interpolate(gripper_curves[side], grip_cad), 0.0, 100.0))
+        out.extend(arm_motor.tolist())
+        out.append(grip_pct)
+    return np.asarray(out, dtype=np.float32)
+
+
+def _resolve_follower_calibration_dir(effective_robot_id, calibration_dir):
+    from lerobot.utils.constants import HF_LEROBOT_CALIBRATION
+
+    if not effective_robot_id:
+        return None
+    if calibration_dir is not None:
+        candidate = Path(calibration_dir)
+        return candidate if (candidate / f"{effective_robot_id}.json").is_file() else None
+    for sub in ("dual_scorpion_follower", "so101_dual_follower"):
+        candidate = HF_LEROBOT_CALIBRATION / "robots" / sub
+        if (candidate / f"{effective_robot_id}.json").is_file():
+            return candidate
+    return None
+
+
+def _re_solve_episode_within_hardware_limits(
+    sim,
+    cfg,
+    fps,
+    t_poses,
+    cad_states,
+    cad_actions,
+    active_sides,
+    cad_bounds,
+):
+    from ..geometry import pose as make_pose
+    from ..ik_temporal import TemporalIKConfig, optimize_episode_trajectory
+
+    n = len(cad_states)
+    targets_seq = []
+    grippers_seq = []
+    parked_deg = {}
+    for side, base_idx in (("right", 0), ("left", 8)):
+        if side not in active_sides:
+            parked_deg[side] = np.asarray(cad_states[0, base_idx : base_idx + 8], dtype=float)
+    for k in range(n):
+        tp = t_poses[k]
+        targets_seq.append(
+            {
+                "right": make_pose(tp[0:3], tp[3:7]),
+                "left": make_pose(tp[7:10], tp[10:14]),
+            }
+        )
+        grippers_seq.append({"right": float(cad_states[k, 7]), "left": float(cad_states[k, 15])})
+    last_a = cad_actions[-1]
+    pr, qr = sim.arms["right"].solver.fk_solver.compute(last_a[0:7])
+    pl, ql = sim.arms["left"].solver.fk_solver.compute(last_a[8:15])
+    last_right = make_pose(pr, qr)
+    last_left = make_pose(pl, ql)
+    if np.linalg.norm(last_right[:3, 3] - targets_seq[-1]["right"][:3, 3]) > 0.05:
+        last_right = targets_seq[-1]["right"]
+    if np.linalg.norm(last_left[:3, 3] - targets_seq[-1]["left"][:3, 3]) > 0.05:
+        last_left = targets_seq[-1]["left"]
+    targets_seq.append({"right": last_right, "left": last_left})
+    grippers_seq.append({"right": float(last_a[7]), "left": float(last_a[15])})
+
+    ik_cfg = TemporalIKConfig(
+        position_tolerance_m=float(cfg["robot"]["position_tolerance_m"]),
+        orientation_tolerance_deg=float(cfg["robot"].get("ik_orientation_tolerance_deg", 15.0)),
+        max_joint_step_deg=float(cfg["robot"].get("preview_max_joint_step_deg", 15.0)),
+        joint_limits_by_side=cad_bounds,
+    )
+    steps = optimize_episode_trajectory(
+        sim,
+        float(fps),
+        targets_seq,
+        active_sides=tuple(active_sides),
+        grippers_seq=grippers_seq,
+        parked_deg=parked_deg,
+        config=ik_cfg,
+    )
+    if not all(st["all_valid"] for st in steps):
+        failed = [i for i, st in enumerate(steps) if not st["all_valid"]]
+        raise ValueError(
+            f"Hardware-bounded IK failed on {len(failed)} frames (first frame {failed[0]})"
+        )
+    cad_seq = np.asarray(
+        [
+            np.concatenate([st["joints_deg"]["right"][:8], st["joints_deg"]["left"][:8]])
+            for st in steps
+        ],
+        dtype=np.float32,
+    )
+    metrics = {}
+    for side in active_sides:
+        pe = [st["arms"][side]["position_error_m"] * 1000.0 for st in steps]
+        oe = [st["arms"][side]["orientation_error_deg"] for st in steps]
+        metrics[f"{side}_pos_rmse_mm"] = round(float(np.sqrt(np.mean(np.square(pe)))), 2)
+        metrics[f"{side}_ori_rmse_deg"] = round(float(np.sqrt(np.mean(np.square(oe)))), 2)
+    return cad_seq[:-1], cad_seq[1:], metrics
+
+
+def _clamp_follower_vec_to_calibration(vec, robot):
+    """Clamp 14 arm motor degrees to calibrated half-ranges and grippers to [0, 100]."""
+    out = np.asarray(vec, dtype=np.float32).copy()
+    clamped = 0
+    if robot is not None:
+        for side, base_idx in (("right", 0), ("left", 8)):
+            for j_idx, joint in enumerate(JOINTS):
+                cal = calibration_joint_limits(robot, side, joint)
+                lo = float(cal["min_motor_deg"]) + 0.05
+                hi = float(cal["max_motor_deg"]) - 0.05
+                val = float(out[base_idx + j_idx])
+                if val < lo or val > hi:
+                    out[base_idx + j_idx] = float(np.clip(val, lo, hi))
+                    clamped += 1
+    out[7] = float(np.clip(out[7], 0.0, 100.0))
+    out[15] = float(np.clip(out[15], 0.0, 100.0))
+    return out, clamped
+
+
+def export_human_gripper_follower_dataset(
+    dataset_path,
+    mapping_path,
+    output,
+    repo_id,
+    *,
+    limits_path=None,
+    calibration_dir=None,
+    robot_id=None,
+    allow_partial_mapping=False,
+    camera_key_map=None,
+    episode_index=None,
+    enforce_calibration_limits=True,
+    conversion_mode="mapped_ik_bounded",
+):
+    """Export a ``human_gripper_dataset`` (CAD degrees) into ``dual_scorpion_follower`` space.
+
+    ``conversion_mode``:
+      - ``"mapped_ik_bounded"`` (default): apply Mapping YAML and automatically re-solve any
+        out-of-range episode via hardware-bounded temporal 7-DoF IK.
+      - ``"mapped_raw"``: apply Mapping YAML only (no IK re-solve), safely clamping only values
+        that exceed calibrated hardware limits.
+      - ``"identity_raw"``: no sign/offset mapping and no IK re-solve (pass CAD arm degrees
+        through directly, linear 0..100% gripper scale, safely clamping only out-of-range values).
+    """
+    from lerobot.configs.video import RGBEncoderConfig
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    if conversion_mode not in ("mapped_ik_bounded", "mapped_raw", "identity_raw"):
+        raise ValueError(f"Unsupported conversion_mode: {conversion_mode!r}")
+
+    source_root = Path(dataset_path).resolve()
+    output_root = Path(output).resolve()
+    if output_root.exists():
+        raise FileExistsError(f"Follower export dataset output already exists: {output_root}")
+    if output_root.is_relative_to(source_root) or source_root.is_relative_to(output_root):
+        raise ValueError("Source and follower export datasets must be in separate directories")
+    if not str(repo_id).strip():
+        raise ValueError("repo_id must be nonempty")
+
+    hg_meta_path = source_root / "meta" / "human_gripper_dataset.json"
+    info_path = source_root / "meta" / "info.json"
+    if not hg_meta_path.is_file() or not info_path.is_file():
+        raise ValueError(f"Not a HumanGripper dataset (missing meta/human_gripper_dataset.json): {source_root}")
+    source_meta = json.loads(hg_meta_path.read_text(encoding="utf-8"))
+    info_doc = json.loads(info_path.read_text(encoding="utf-8"))
+    source_fp = dataset_fingerprint(source_root, "human_gripper_dataset.json")
+
+    if conversion_mode == "identity_raw":
+        loaded_doc = load_mapping(mapping_path)["document"] if mapping_path else {}
+        document = {
+            "robot_id": robot_id or loaded_doc.get("robot_id"),
+            "sides": {
+                side: {"sign": [1] * 7, "offset_deg": [0.0] * 7}
+                for side in JOINT_SIDES
+            },
+        }
+        gripper_curves = {
+            side: np.asarray([(-45.0, 100.0), (0.0, 0.0)], dtype=float)
+            for side in JOINT_SIDES
+        }
+    else:
+        mapping = load_mapping(mapping_path)
+        document = mapping["document"]
+        validate_mapping_document(
+            document,
+            require_verified=not allow_partial_mapping,
+            allow_calibration_assumed=allow_partial_mapping,
+        )
+        limits_doc = None
+        if limits_path is not None and str(limits_path).strip():
+            limits_doc = yaml.safe_load(Path(limits_path).resolve().read_text(encoding="utf-8"))
+        gripper_curves = {
+            side: _follower_gripper_curve_from_sources(side, document, limits_doc) for side in JOINT_SIDES
+        }
+
+    effective_robot_id = robot_id or document.get("robot_id")
+    resolved_cal_dir = _resolve_follower_calibration_dir(effective_robot_id, calibration_dir)
+    robot = None
+    if effective_robot_id and resolved_cal_dir is not None:
+        robot = arm_only_follower(
+            "/dev/not-used-left",
+            "/dev/not-used-right",
+            effective_robot_id,
+            0.5,
+            resolved_cal_dir,
+        )
+
+    source_repo_id = source_meta.get("repo_id") or info_doc.get("repo_id") or source_root.name
+    source = LeRobotDataset(source_repo_id, root=source_root, video_backend="pyav")
+    if episode_index is not None:
+        if not 0 <= int(episode_index) < source.num_episodes:
+            raise ValueError(f"Episode index {episode_index} out of range (0..{source.num_episodes - 1})")
+        episode_indices = [int(episode_index)]
+    else:
+        episode_indices = list(range(source.num_episodes))
+
+    state_names = list(source.meta.features["observation.state"]["names"])
+    action_names = list(source.meta.features["action"]["names"])
+    ft_names = _ft_feature_names(include_gripper=True)
+
+    # Pre-map & verify all episodes against calibrated hardware limits before creating output files.
+    all_states_raw = np.asarray(source.hf_dataset["observation.state"], dtype=np.float32)
+    all_actions_raw = np.asarray(source.hf_dataset["action"], dtype=np.float32)
+    has_target_poses = "observation.robot.target_pose" in source.hf_dataset.column_names
+    all_target_poses = (
+        np.asarray(source.hf_dataset["observation.robot.target_pose"], dtype=np.float64)
+        if has_target_poses
+        else None
+    )
+    active_sides = tuple(source_meta.get("active_sides") or ("left", "right"))
+
+    def _map_and_check_episode(ep_idx, states_ep, actions_ep):
+        mapped_states = []
+        mapped_actions = []
+        ep_violations = []
+        for local_i in range(len(states_ep)):
+            src_state = dict(zip(state_names, states_ep[local_i].tolist(), strict=True))
+            src_action = dict(zip(action_names, actions_ep[local_i].tolist(), strict=True))
+            ms = _map_cad_16_to_follower_16(src_state, document, gripper_curves)
+            ma = _map_cad_16_to_follower_16(src_action, document, gripper_curves)
+            mapped_states.append(ms)
+            mapped_actions.append(ma)
+            if robot is not None:
+                for label, vec in (("state", ms), ("action", ma)):
+                    for item in motor_pose_limit_violations(
+                        {"right": vec[:7], "left": vec[8:15]},
+                        document,
+                        robot,
+                        pose_label=f"episode {ep_idx} frame {local_i} {label}",
+                    ):
+                        ep_violations.append(
+                            f"ep{ep_idx} f{local_i} {item['side']}_{item['joint']} {label}: "
+                            f"{item['value_deg']:.1f}° outside [{item['min_deg']:.1f}, {item['max_deg']:.1f}]°"
+                        )
+        return mapped_states, mapped_actions, ep_violations
+
+    prepared_episodes = {}
+    re_solved_episodes = []
+    clamped_values_count = 0
+    warnings = []
+    sim = None
+    cfg = None
+    cad_bounds = None
+    try:
+        for ep_idx in episode_indices:
+            ep_meta = source.meta.episodes[ep_idx]
+            start = int(ep_meta["dataset_from_index"])
+            end = int(ep_meta["dataset_to_index"])
+            st_ep = all_states_raw[start:end]
+            ac_ep = all_actions_raw[start:end]
+            mapped_states, mapped_actions, ep_violations = _map_and_check_episode(ep_idx, st_ep, ac_ep)
+            if ep_violations and robot is not None:
+                if conversion_mode == "mapped_ik_bounded":
+                    if has_target_poses and all_target_poses is not None and len(st_ep) >= 2:
+                        if sim is None:
+                            from ..config import load_config
+                            from ..full_mujoco import FullMujocoSimulation
+                            from ..ik_temporal import cad_joint_limits_from_mapping
+
+                            cfg_path = Path(__file__).resolve().parents[4] / "config" / "mocopi" / "tracking.yaml"
+                            cfg = load_config(cfg_path)
+                            cad_bounds = cad_joint_limits_from_mapping(
+                                mapping_path, calibration_dir=resolved_cal_dir, margin_deg=1.5
+                            )
+                            if cad_bounds is not None:
+                                sim = FullMujocoSimulation(
+                                    {**cfg["robot"], "fixed_gripper_tcp": True, "start_pose": "neutral"},
+                                    gui=False,
+                                )
+                        if sim is not None and cad_bounds is not None:
+                            before_count = len(ep_violations)
+                            new_st, new_ac, ik_metrics = _re_solve_episode_within_hardware_limits(
+                                sim,
+                                cfg,
+                                source.fps,
+                                all_target_poses[start:end],
+                                st_ep,
+                                ac_ep,
+                                active_sides,
+                                cad_bounds,
+                            )
+                            mapped_states, mapped_actions, ep_violations = _map_and_check_episode(
+                                ep_idx, new_st, new_ac
+                            )
+                            re_solved_episodes.append(
+                                {
+                                    "episode_index": ep_idx,
+                                    "before_violations": before_count,
+                                    "after_violations": len(ep_violations),
+                                    **ik_metrics,
+                                }
+                            )
+                    if ep_violations:
+                        if enforce_calibration_limits:
+                            raise ValueError(
+                                "変換後の軌道が実機校正可動域を超過しています ("
+                                + "; ".join(ep_violations[:3])
+                                + ")"
+                            )
+                        warnings.extend(ep_violations)
+                else:
+                    # mapped_raw / identity_raw: keep original un-reoptimized joint trajectory and
+                    # safely clamp only out-of-range endpoint samples so hardware replay can run.
+                    new_ms, new_ma = [], []
+                    for ms, ma in zip(mapped_states, mapped_actions, strict=True):
+                        cms, c1 = _clamp_follower_vec_to_calibration(ms, robot)
+                        cma, c2 = _clamp_follower_vec_to_calibration(ma, robot)
+                        new_ms.append(cms)
+                        new_ma.append(cma)
+                        clamped_values_count += c1 + c2
+                    mapped_states, mapped_actions = new_ms, new_ma
+                    warnings.extend(ep_violations[:5])
+            prepared_episodes[ep_idx] = (start, end, mapped_states, mapped_actions)
+    finally:
+        if sim is not None:
+            sim.close()
+
+    cam_remap = dict(camera_key_map or {})
+    src_cam_keys = sorted(key for key in source.meta.features if key.startswith("observation.images."))
+    if not src_cam_keys:
+        raise ValueError("Source dataset does not contain any observation.images.* camera features")
+    features = {}
+    exported_cameras = {}
+    for src_cam in src_cam_keys:
+        short = src_cam.removeprefix("observation.images.")
+        dst_short = cam_remap.get(short, short)
+        dst_cam = f"observation.images.{dst_short}"
+        cam_meta = source.meta.features[src_cam]
+        features[dst_cam] = {
+            "dtype": "video",
+            "shape": tuple(cam_meta["shape"]),
+            "names": list(cam_meta.get("names") or ["channels", "height", "width"]),
+        }
+        exported_cameras[src_cam] = dst_cam
+    features["observation.state"] = {"dtype": "float32", "shape": (len(ft_names),), "names": ft_names}
+    features["action"] = {"dtype": "float32", "shape": (len(ft_names),), "names": ft_names}
+
+    destination = LeRobotDataset.create(
+        repo_id=repo_id,
+        fps=int(source.fps),
+        features=features,
+        root=output_root,
+        robot_type="dual_scorpion_follower",
+        use_videos=True,
+        rgb_encoder=RGBEncoderConfig(vcodec="h264"),
+        image_writer_threads=2,
+    )
+    exported_episodes = []
+    episode_initial_vectors = []
+    try:
+        for ep_idx in episode_indices:
+            start, end, mapped_states, mapped_actions = prepared_episodes[ep_idx]
+            first_state_vec = mapped_states[0].copy() if mapped_states else None
+            for local_i, row_idx in enumerate(range(start, end)):
+                row = source[row_idx]
+                frame_out = {
+                    "task": row["task"],
+                    "observation.state": mapped_states[local_i],
+                    "action": mapped_actions[local_i],
+                }
+                for src_cam, dst_cam in exported_cameras.items():
+                    frame_out[dst_cam] = row[src_cam].numpy()
+                destination.add_frame(frame_out)
+            destination.save_episode()
+            if first_state_vec is not None:
+                episode_initial_vectors.append(first_state_vec)
+            exported_episodes.append({"episode_index": ep_idx, "frames": end - start})
+    finally:
+        destination.finalize()
+
+    if not episode_initial_vectors:
+        raise ValueError("No episodes were exported")
+    median_initial = np.median(np.vstack(episode_initial_vectors), axis=0)
+    initial_pose = {name: round(float(val), 4) for name, val in zip(ft_names, median_initial, strict=True)}
+    episode_initial_poses = [
+        {name: round(float(val), 4) for name, val in zip(ft_names, vec, strict=True)}
+        for vec in episode_initial_vectors
+    ]
+
+    manifest = {
+        "schema": "dual_scorpion.follower_export.v1",
+        "repo_id": repo_id,
+        "robot_type": "dual_scorpion_follower",
+        "source_dataset": str(source_root),
+        "source_dataset_repo_id": source_repo_id,
+        "source_dataset_sha256": source_fp,
+        "robot_id": effective_robot_id,
+        "mapping_path": str(Path(mapping_path).resolve()) if mapping_path else None,
+        "limits_path": str(Path(limits_path).resolve()) if limits_path else None,
+        "conversion_mode": conversion_mode,
+        "fps": int(source.fps),
+        "cameras": {src.removeprefix("observation.images."): dst.removeprefix("observation.images.") for src, dst in exported_cameras.items()},
+        "state_action_names": ft_names,
+        "gripper_unit": "percent_0_100",
+        "arm_unit": "cad_deg_identity" if conversion_mode == "identity_raw" else "calibrated_motor_deg",
+        "hardware_limits_verified": robot is not None,
+        "re_solved_episodes": re_solved_episodes,
+        "clamped_values_count": clamped_values_count,
+        "initial_pose": initial_pose,
+        "episode_initial_poses": episode_initial_poses,
+        "episodes": exported_episodes,
+        "warnings": warnings[:25],
+    }
+    (output_root / "meta" / "dual_scorpion_follower_export.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    (output_root / "meta" / "initial_pose.json").write_text(
+        json.dumps(
+            {
+                "robot_type": "dual_scorpion_follower",
+                "initial_pose": initial_pose,
+                "episode_initial_poses": episode_initial_poses,
+            },
+            ensure_ascii=False,
+            indent=2,
+            allow_nan=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return manifest

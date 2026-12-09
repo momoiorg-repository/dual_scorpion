@@ -76,6 +76,8 @@ const InferenceModal: React.FC<Props> = ({
   const [selectedStep, setSelectedStep] = useState<number | null>(initialStep);
   const [task, setTask] = useState("");
   const [durationS, setDurationS] = useState(60);
+  const [moveToStartPose, setMoveToStartPose] = useState(true);
+  const [returnToInitialPose, setReturnToInitialPose] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const [policyConfig, setPolicyConfig] = useState<PolicyConfigSummary | null>(null);
@@ -167,6 +169,9 @@ const InferenceModal: React.FC<Props> = ({
         task,
         cameras: cameraBindings.toCameraDict(DEFAULT_FPS),
         duration_s: durationS,
+        ...(robot.robot_model === "dual_scorpion"
+          ? { move_to_start_pose: moveToStartPose, return_to_initial_position: returnToInitialPose }
+          : {}),
       });
       onOpenChange(false);
       navigate("/inference");
@@ -291,6 +296,26 @@ const InferenceModal: React.FC<Props> = ({
                 className="bg-gray-800 border-gray-700 text-white"
               />
             </div>
+            {robot?.robot_model === "dual_scorpion" && (
+              <div className="space-y-2 rounded-md border border-slate-700 bg-slate-800/50 p-3 text-xs text-slate-200">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={moveToStartPose}
+                    onChange={(e) => setMoveToStartPose(e.target.checked)}
+                  />
+                  推論開始前に訓練データセットの初期位置（Frame 0）へゆっくり移動する（推奨）
+                </label>
+                <label className="flex items-center gap-2 text-slate-400">
+                  <input
+                    type="checkbox"
+                    checked={returnToInitialPose}
+                    onChange={(e) => setReturnToInitialPose(e.target.checked)}
+                  />
+                  停止・完了時に開始前の休息姿勢へ戻る
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="space-y-4">

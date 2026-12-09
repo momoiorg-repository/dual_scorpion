@@ -100,6 +100,7 @@ class CameraWriter:
                 reporter(self.stats())
         self.frames += 1
         self.last_stamp, self.last_frame_id = stamp, frame_id
+        return row, image
 
     def stats(self):
         return {

@@ -21,6 +21,7 @@ import threading
 import time
 from typing import Any
 
+from lerobot.common.control_utils import move_robot_to_pose
 from lerobot.datasets.camera_profiles import dataset_camera_capture
 from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 from lerobot.utils.robot_utils import precise_sleep
@@ -74,6 +75,7 @@ class ReplayRequest(HardwareRequest):
     follower_config: str
     dataset_repo_id: str
     episode_index: int
+    move_to_initial_pose: bool = False
 
 
 def _episode_actions(repo_id: str, episode_index: int) -> tuple[list[dict[str, float]], int]:
@@ -130,13 +132,16 @@ def handle_start_replay(request: ReplayRequest, websocket_manager=None) -> dict[
         actions, fps = _episode_actions(request.dataset_repo_id, request.episode_index)
 
         if request.robot_model == "dual_scorpion":
+            from lerobot.motors.motors_bus import MotorNormMode
             from lerobot.robots import make_robot_from_config
 
-            robot = make_robot_from_config(
-                scorpion_follower(
-                    request.follower_left_port, request.follower_right_port, request.follower_config
-                )
+            follower_cfg = scorpion_follower(
+                request.follower_left_port, request.follower_right_port, request.follower_config
             )
+            # 0.5 deg/tick starves STS3215 P=16 torque against gravity; replay uses 8.0 deg/tick
+            # paired with smooth initial interpolation and full-episode calibration pre-checks.
+            follower_cfg.max_relative_target = 8.0
+            robot = make_robot_from_config(follower_cfg)
             if not actions or any(
                 frame.keys() != robot.action_features.keys()
                 or not all(math.isfinite(value) for value in frame.values())
@@ -148,8 +153,33 @@ def handle_start_replay(request: ReplayRequest, websocket_manager=None) -> dict[
             fps = min(fps, MAX_SCORPION_FPS)
             view_mapping = read_view_mapping(request.view_mapping, robot)
             robot.connect(calibrate=False)
+            # Pre-validate ALL frames against the robot's calibrated range BEFORE moving the arm.
+            for side_name, bus in (("right", getattr(robot, "right_bus", None)), ("left", getattr(robot, "left_bus", None))):
+                cal = getattr(bus, "calibration", None)
+                motors = getattr(bus, "motors", None)
+                if not isinstance(cal, dict) or not isinstance(motors, dict):
+                    continue
+                for frame_idx, frame in enumerate(actions):
+                    for motor_name, motor_obj in motors.items():
+                        key = f"{side_name}_{motor_name}.pos"
+                        if key not in frame or motor_name not in cal:
+                            continue
+                        val = float(frame[key])
+                        c = cal[motor_name]
+                        mode = motor_obj.norm_mode
+                        if mode is MotorNormMode.DEGREES:
+                            upper = (c.range_max - c.range_min) * 180.0 / (bus.resolution(motor_obj.model) - 1)
+                            lower = -upper
+                        else:
+                            lower, upper = (0.0, 100.0) if mode is MotorNormMode.RANGE_0_100 else (-100.0, 100.0)
+                        if not math.isfinite(val) or not (lower - 1e-5 <= val <= upper + 1e-5):
+                            raise ValueError(
+                                f"Episode frame {frame_idx} {side_name}_{motor_name}={val:.1f} exceeds "
+                                f"calibrated range [{lower:.1f}, {upper:.1f}]. "
+                                "Rebuild this dataset with Mapping YAML selected so IK stays within hardware limits."
+                            )
             current = robot.get_joint_positions()
-            if any(
+            if not request.move_to_initial_pose and any(
                 not math.isfinite(current[key])
                 or abs(current[key] - goal) > (5.0 if key.endswith("gripper.pos") else 2.0)
                 for key, goal in actions[0].items()
@@ -181,6 +211,17 @@ def handle_start_replay(request: ReplayRequest, websocket_manager=None) -> dict[
         global replay_active, replay_error
 
         try:
+            if request.move_to_initial_pose and actions and request.robot_model == "dual_scorpion":
+                if not move_robot_to_pose(robot, actions[0], max_arm_deg_s=12.0, fps=min(fps, 30), stop_event=_stop):
+                    return
+                if websocket_manager is not None:
+                    websocket_manager.broadcast_joint_data_sync(
+                        {
+                            "type": "joint_update",
+                            "timestamp": time.time(),
+                            **scorpion_joint_frame(robot.get_joint_positions(), view_mapping),
+                        }
+                    )
             for action in actions:
                 if _stop.is_set():
                     break

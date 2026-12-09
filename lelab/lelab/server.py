@@ -39,7 +39,14 @@ from starlette.types import Scope
 from lerobot.motors.human_gripper import HumanGripperSetupConfig, setup_human_gripper
 
 # Import our custom recording functionality
-from . import camera_reference, datasets as dataset_browser, mocopi_recording, record as _record
+from . import (
+    camera_reference,
+    datasets as dataset_browser,
+    mocopi_recording,
+    record as _record,
+    sim_replay,
+    tracking_studio,
+)
 
 # Import our custom calibration functionality
 from .calibrate import CalibrationRequest, calibration_manager
@@ -112,6 +119,7 @@ from .utils.config import (
     detect_port_after_disconnect,
     find_available_ports,
     find_robot_port,
+    follower_record_status,
     get_default_robot_port,
     get_robot_record,
     get_saved_robot_port,
@@ -190,6 +198,7 @@ _FLAVOR_CACHE_TTL_SECONDS = 300.0
 
 app = FastAPI()
 app.include_router(mocopi_recording.router)
+app.include_router(tracking_studio.router)
 
 _BROWSER_ORIGINS = [
     f"http://{host}:{port}" for host in ("localhost", "127.0.0.1", "[::1]") for port in (8000, 8080)
@@ -547,6 +556,39 @@ def dataset_motion(repo_id: str, episode_index: int, channels: bool = False):
     if channels:
         return dataset_browser.handle_episode_motion(repo_id, episode_index, channels=True)
     return dataset_browser.handle_episode_motion(repo_id, episode_index)
+
+
+class DatasetSimReplayRequest(BaseModel):
+    repo_id: str
+    episode_index: int = Field(ge=0)
+    robot_name: str | None = None
+
+
+@app.post("/dataset-sim-replay")
+def start_dataset_sim_replay(request: DatasetSimReplayRequest):
+    """Run MuJoCo simulation verification and video rendering for a recorded episode."""
+    try:
+        return sim_replay.start_sim_replay_job(
+            request.repo_id, request.episode_index, robot_name=request.robot_name
+        )
+    except (DatasetNotFoundError, EpisodeNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/dataset-sim-replay/{job_id}")
+def dataset_sim_replay_status(job_id: str):
+    item = sim_replay.get_sim_replay_job(job_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Unknown simulation replay job")
+    return item
+
+
+@app.get("/dataset-sim-replay/{job_id}/video.mp4")
+def dataset_sim_replay_video(job_id: str):
+    path = sim_replay.sim_replay_video_path(job_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Simulation replay video unavailable")
+    return FileResponse(path, media_type="video/mp4")
 
 
 @app.get("/dataset-scorpion-joints")
@@ -1456,10 +1498,13 @@ def get_robot_config(robot_type: RobotSideLiteral, available_configs: str = ""):
 
 
 def _record_with_clean(record: dict) -> dict:
-    """Attach `is_clean` to a record for API responses."""
+    """Attach `is_clean` and `follower_is_clean` to a record for API responses."""
+    follower_ok, follower_reason = follower_record_status(record)
     return {
         **record,
         "is_clean": is_robot_record_clean(record),
+        "follower_is_clean": follower_ok,
+        "follower_clean_reason": follower_reason,
         "verified_urdf_mapping_available": supports_verified_view_mapping(),
     }
 

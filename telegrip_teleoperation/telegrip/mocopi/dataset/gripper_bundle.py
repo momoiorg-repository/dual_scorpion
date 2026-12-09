@@ -373,7 +373,8 @@ def neutral_anchor(bundle, bones):
         tcp_world0 = (w0 @ tf)[:3, 3]
         rw = np.eye(4, dtype=float)
         rw[:3, :3] = r_bw
-        rw[:3, 3] = NEUTRAL_TCP_BASE_M[side] - r_bw @ tcp_world0
+        if not bundle.get("diagnostic_zero_offset"):
+            rw[:3, 3] = NEUTRAL_TCP_BASE_M[side] - r_bw @ tcp_world0
         anchors[side] = (rw, tf)
     return anchors
 

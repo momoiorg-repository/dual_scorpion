@@ -16,9 +16,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
+from pathlib import Path
 
+from lerobot.common.control_utils import move_robot_to_pose
 from lerobot.robots.utils import episode_ended
 from lerobot.utils.cycle_timer import CycleTimer
 
@@ -56,6 +59,23 @@ class BaseStrategy(RolloutStrategy):
         )
 
         start_time = time.perf_counter()
+        if cfg.start_pose_path:
+            pose_file = Path(cfg.start_pose_path).expanduser().resolve()
+            if pose_file.is_file():
+                payload = json.loads(pose_file.read_text(encoding="utf-8"))
+                target_pose = payload.get("initial_pose", payload) if isinstance(payload, dict) else {}
+                if isinstance(target_pose, dict) and target_pose:
+                    logger.info("Pre-positioning follower smoothly to dataset start pose (%d joints)...", len(target_pose))
+                    moved = move_robot_to_pose(
+                        robot.inner,
+                        target_pose,
+                        max_arm_deg_s=cfg.start_pose_max_deg_s,
+                        fps=int(cfg.fps),
+                        stop_event=ctx.runtime.shutdown_event,
+                    )
+                    if not moved or ctx.runtime.shutdown_event.is_set():
+                        logger.info("Shutdown requested during start-pose pre-positioning")
+                        return
         engine.resume()
         logger.info("Base strategy control loop started")
 

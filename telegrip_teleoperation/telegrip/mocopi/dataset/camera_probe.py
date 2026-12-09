@@ -25,6 +25,51 @@ def preview_jpeg(image):
     return base64.b64encode(jpeg).decode()
 
 
+def camera_previews(devices):
+    """Take one identification image per endpoint, releasing each before opening the next."""
+    from lerobot.cameras.v4l2 import resolve_camera_set
+
+    previews = {}
+    for device in devices:
+        path = device["device"]
+        modes = [mode for mode in device.get("modes", []) if mode["fps"]]
+        config = {
+            "device": path,
+            "physical_id": device["physical_id"],
+            "hardware_id": device["hardware_id"],
+            "width": 640,
+            "height": 480,
+            "fps": 30,
+            "fourcc": "MJPG",
+        }
+        if modes:
+            mode = min(
+                modes,
+                key=lambda item: (
+                    abs(item["width"] - 640) + abs(item["height"] - 480),
+                    item["fourcc"] != "MJPG",
+                    min(abs(fps - 30) for fps in item["fps"]),
+                ),
+            )
+            config.update(
+                width=mode["width"],
+                height=mode["height"],
+                fourcc=mode["fourcc"],
+                fps=min(mode["fps"], key=lambda fps: abs(fps - 30)),
+            )
+        try:
+            config = resolve_camera_set({"preview": config})["preview"]
+            camera = UvcCamera(config, require_format=False)
+            try:
+                _, frame = camera.read()
+                previews[path] = {"image": preview_jpeg(frame)}
+            finally:
+                camera.close()
+        except Exception as exc:
+            previews[path] = {"error": str(exc)}
+    return previews
+
+
 def run_camera_test(cameras, duration_s, dataset_fps, *, fake=False, publish=lambda _: None):
     """A test never opens robot or Mocopi connections and creates no episode files."""
     if not cameras:

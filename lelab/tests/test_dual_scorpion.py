@@ -240,3 +240,79 @@ def test_bundled_urdf_and_measured_coordinates(client, model_url):
     assert frame["joints"] == pytest.approx(
         {"joint0_L": math.radians(30), "joint0_R": math.radians(10), "joint7_L": math.radians(10)}
     )
+
+
+def test_read_view_mapping_accepts_compatible_visual_mjcf_hash_and_rejects_unknown(tmp_path, monkeypatch):
+    import yaml
+    from telegrip.mocopi.dataset.hardware_dataset import calibration_sha256
+
+    from lelab import scorpion_view
+
+    mapping_dir = tmp_path / "mappings"
+    mapping_dir.mkdir()
+    monkeypatch.setattr(scorpion_view, "SCORPION_MAPPING_DIR", mapping_dir)
+
+    cal_file = tmp_path / "compat_bot.json"
+    cal_file.write_text('{"dummy": true}\n', encoding="utf-8")
+    robot = Mock()
+    robot.id = "compat_bot"
+    robot.calibration_fpath = cal_file
+    for side in ("left", "right"):
+        bus = Mock()
+        bus.calibration = {
+            f"joint{i}": Mock(id=i + 1, range_min=0, range_max=4095, drive_mode=0, homing_offset=0)
+            for i in range(7)
+        }
+        bus.motors = {f"joint{i}": Mock(id=i + 1, model="sts3215") for i in range(7)}
+        bus.model_resolution_table = {"sts3215": 4096}
+        setattr(robot, f"{side}_bus", bus)
+
+    cal_hash = calibration_sha256(robot)
+    base_doc = {
+        "schema": "dual_scorpion.mocopi.hardware_joint_mapping.v1",
+        "model_kind": "full_mujoco",
+        "robot_id": "compat_bot",
+        "calibration_sha256": cal_hash,
+        "verified": False,
+        "mujoco_model_sha256": "fbca506c9be338ebd431af3a8b05a98909b47e5038a1b106f81562b02e1b8772",
+        "sides": {
+            side: {
+                "sign": [1] * 7,
+                "offset_deg": [0.0] * 7,
+                "joints": {
+                    f"joint{i}": {"motor_id": i + 1, "motor_model": "sts3215", "model_joint": f"joint{i}_{'R' if side == 'right' else 'L'}"}
+                    for i in range(7)
+                },
+            }
+            for side in ("left", "right")
+        },
+    }
+    (mapping_dir / "compat.yaml").write_text(yaml.safe_dump(base_doc), encoding="utf-8")
+    loaded = scorpion_view.read_view_mapping("compat.yaml", robot)
+    assert loaded["robot_id"] == "compat_bot"
+
+    bad_doc = {**base_doc, "mujoco_model_sha256": "0" * 64}
+    (mapping_dir / "bad.yaml").write_text(yaml.safe_dump(bad_doc), encoding="utf-8")
+    with pytest.raises(ValueError, match="Mapping MuJoCo model hash differs"):
+        scorpion_view.read_view_mapping("bad.yaml", robot)
+
+
+def test_replay_prechecks_all_frames_against_calibration_before_moving(client, fake_pair, monkeypatch):
+    from lerobot.motors.motors_bus import MotorNormMode
+
+    follower, _ = fake_pair
+    for side in ("left", "right"):
+        bus = Mock()
+        bus.motors = {f"joint{i}": Mock(norm_mode=MotorNormMode.DEGREES, model="sts3215") for i in range(7)}
+        bus.calibration = {f"joint{i}": Mock(range_min=1000, range_max=3000) for i in range(7)}
+        bus.resolution.return_value = 4096
+        setattr(follower, f"{side}_bus", bus)
+
+    base = dict.fromkeys(follower.action_features, 0.0)
+    # Frame 1 exceeds calibrated half-range (~87.9 deg)
+    poses = [base, {**base, "left_joint2.pos": 115.0}]
+    monkeypatch.setattr(replay, "_episode_actions", lambda *_: (poses, 30))
+    res = client.post("/start-replay", json={**PAIR, "dataset_repo_id": "local/ep", "episode_index": 0}).json()
+    assert not res["success"] and "exceeds calibrated range" in res["message"]
+    follower.send_action.assert_not_called()
+    follower.disconnect.assert_called_once()

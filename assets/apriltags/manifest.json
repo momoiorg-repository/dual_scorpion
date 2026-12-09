@@ -1,0 +1,246 @@
+{
+  "board_config": "assets/apriltags/apriltag_board_default.yaml",
+  "pdf": "assets/apriltags/dual_scorpion_apriltag_sheet_a4.pdf",
+  "charuco": {
+    "charuco_png": "assets/apriltags/charuco_7x5_30mm_tag36h11.png",
+    "charuco_pdf": "assets/apriltags/charuco_7x5_30mm_tag36h11_a4.pdf",
+    "squares": [
+      7,
+      5
+    ],
+    "square_m": 0.03,
+    "marker_m": 0.022
+  },
+  "markers": [
+    {
+      "marker_id": 2,
+      "family": "tag36h11",
+      "target": "left",
+      "rigidity": "fixed_body",
+      "black_border_size_mm": 20.0,
+      "placement_label": "left fixed housing top tag plate (camera mount crown)",
+      "png": "assets/apriltags/png/tag36h11_id002_left_20mm.png",
+      "svg": "assets/apriltags/svg/tag36h11_id002_left_20mm.svg",
+      "pixel_budget_640x480_at_0.55m": {
+        "size_mm": 20.0,
+        "distance_m": 0.55,
+        "projected_px_front": 27.563636363636363,
+        "projected_px_tilted": 22.578809075311117,
+        "cell_px_front": 3.4454545454545453,
+        "cell_px_tilted": 2.8223511344138896,
+        "adequate_for_detection": true
+      },
+      "pixel_budget_1280x720_at_0.55m": {
+        "size_mm": 20.0,
+        "distance_m": 0.55,
+        "projected_px_front": 55.127272727272725,
+        "projected_px_tilted": 45.157618150622234,
+        "cell_px_front": 6.890909090909091,
+        "cell_px_tilted": 5.644702268827779,
+        "adequate_for_detection": true
+      }
+    },
+    {
+      "marker_id": 3,
+      "family": "tag36h11",
+      "target": "left",
+      "rigidity": "fixed_body",
+      "black_border_size_mm": 28.0,
+      "placement_label": "left fixed housing outer side face (L/R label face)",
+      "png": "assets/apriltags/png/tag36h11_id003_left_28mm.png",
+      "svg": "assets/apriltags/svg/tag36h11_id003_left_28mm.svg",
+      "pixel_budget_640x480_at_0.55m": {
+        "size_mm": 28.0,
+        "distance_m": 0.55,
+        "projected_px_front": 38.589090909090906,
+        "projected_px_tilted": 31.610332705435564,
+        "cell_px_front": 4.823636363636363,
+        "cell_px_tilted": 3.9512915881794455,
+        "adequate_for_detection": true
+      },
+      "pixel_budget_1280x720_at_0.55m": {
+        "size_mm": 28.0,
+        "distance_m": 0.55,
+        "projected_px_front": 77.17818181818181,
+        "projected_px_tilted": 63.22066541087113,
+        "cell_px_front": 9.647272727272727,
+        "cell_px_tilted": 7.902583176358891,
+        "adequate_for_detection": true
+      }
+    },
+    {
+      "marker_id": 6,
+      "family": "tag36h11",
+      "target": "right",
+      "rigidity": "fixed_body",
+      "black_border_size_mm": 20.0,
+      "placement_label": "right fixed housing top tag plate (camera mount crown)",
+      "png": "assets/apriltags/png/tag36h11_id006_right_20mm.png",
+      "svg": "assets/apriltags/svg/tag36h11_id006_right_20mm.svg",
+      "pixel_budget_640x480_at_0.55m": {
+        "size_mm": 20.0,
+        "distance_m": 0.55,
+        "projected_px_front": 27.563636363636363,
+        "projected_px_tilted": 22.578809075311117,
+        "cell_px_front": 3.4454545454545453,
+        "cell_px_tilted": 2.8223511344138896,
+        "adequate_for_detection": true
+      },
+      "pixel_budget_1280x720_at_0.55m": {
+        "size_mm": 20.0,
+        "distance_m": 0.55,
+        "projected_px_front": 55.127272727272725,
+        "projected_px_tilted": 45.157618150622234,
+        "cell_px_front": 6.890909090909091,
+        "cell_px_tilted": 5.644702268827779,
+        "adequate_for_detection": true
+      }
+    },
+    {
+      "marker_id": 7,
+      "family": "tag36h11",
+      "target": "right",
+      "rigidity": "fixed_body",
+      "black_border_size_mm": 28.0,
+      "placement_label": "right fixed housing outer side face (L/R label face)",
+      "png": "assets/apriltags/png/tag36h11_id007_right_28mm.png",
+      "svg": "assets/apriltags/svg/tag36h11_id007_right_28mm.svg",
+      "pixel_budget_640x480_at_0.55m": {
+        "size_mm": 28.0,
+        "distance_m": 0.55,
+        "projected_px_front": 38.589090909090906,
+        "projected_px_tilted": 31.610332705435564,
+        "cell_px_front": 4.823636363636363,
+        "cell_px_tilted": 3.9512915881794455,
+        "adequate_for_detection": true
+      },
+      "pixel_budget_1280x720_at_0.55m": {
+        "size_mm": 28.0,
+        "distance_m": 0.55,
+        "projected_px_front": 77.17818181818181,
+        "projected_px_tilted": 63.22066541087113,
+        "cell_px_front": 9.647272727272727,
+        "cell_px_tilted": 7.902583176358891,
+        "adequate_for_detection": true
+      }
+    },
+    {
+      "marker_id": 100,
+      "family": "tag36h11",
+      "target": "world",
+      "rigidity": "table_world",
+      "black_border_size_mm": 65.0,
+      "placement_label": "table left-back",
+      "png": "assets/apriltags/png/tag36h11_id100_world_65mm.png",
+      "svg": "assets/apriltags/svg/tag36h11_id100_world_65mm.svg",
+      "pixel_budget_640x480_at_0.55m": {
+        "size_mm": 65.0,
+        "distance_m": 0.55,
+        "projected_px_front": 89.58181818181818,
+        "projected_px_tilted": 73.38112949476114,
+        "cell_px_front": 11.197727272727272,
+        "cell_px_tilted": 9.172641186845143,
+        "adequate_for_detection": true
+      },
+      "pixel_budget_1280x720_at_0.55m": {
+        "size_mm": 65.0,
+        "distance_m": 0.55,
+        "projected_px_front": 179.16363636363636,
+        "projected_px_tilted": 146.76225898952228,
+        "cell_px_front": 22.395454545454545,
+        "cell_px_tilted": 18.345282373690285,
+        "adequate_for_detection": true
+      }
+    },
+    {
+      "marker_id": 101,
+      "family": "tag36h11",
+      "target": "world",
+      "rigidity": "table_world",
+      "black_border_size_mm": 65.0,
+      "placement_label": "table right-back",
+      "png": "assets/apriltags/png/tag36h11_id101_world_65mm.png",
+      "svg": "assets/apriltags/svg/tag36h11_id101_world_65mm.svg",
+      "pixel_budget_640x480_at_0.55m": {
+        "size_mm": 65.0,
+        "distance_m": 0.55,
+        "projected_px_front": 89.58181818181818,
+        "projected_px_tilted": 73.38112949476114,
+        "cell_px_front": 11.197727272727272,
+        "cell_px_tilted": 9.172641186845143,
+        "adequate_for_detection": true
+      },
+      "pixel_budget_1280x720_at_0.55m": {
+        "size_mm": 65.0,
+        "distance_m": 0.55,
+        "projected_px_front": 179.16363636363636,
+        "projected_px_tilted": 146.76225898952228,
+        "cell_px_front": 22.395454545454545,
+        "cell_px_tilted": 18.345282373690285,
+        "adequate_for_detection": true
+      }
+    },
+    {
+      "marker_id": 102,
+      "family": "tag36h11",
+      "target": "world",
+      "rigidity": "table_world",
+      "black_border_size_mm": 65.0,
+      "placement_label": "table left-front",
+      "png": "assets/apriltags/png/tag36h11_id102_world_65mm.png",
+      "svg": "assets/apriltags/svg/tag36h11_id102_world_65mm.svg",
+      "pixel_budget_640x480_at_0.55m": {
+        "size_mm": 65.0,
+        "distance_m": 0.55,
+        "projected_px_front": 89.58181818181818,
+        "projected_px_tilted": 73.38112949476114,
+        "cell_px_front": 11.197727272727272,
+        "cell_px_tilted": 9.172641186845143,
+        "adequate_for_detection": true
+      },
+      "pixel_budget_1280x720_at_0.55m": {
+        "size_mm": 65.0,
+        "distance_m": 0.55,
+        "projected_px_front": 179.16363636363636,
+        "projected_px_tilted": 146.76225898952228,
+        "cell_px_front": 22.395454545454545,
+        "cell_px_tilted": 18.345282373690285,
+        "adequate_for_detection": true
+      }
+    },
+    {
+      "marker_id": 103,
+      "family": "tag36h11",
+      "target": "world",
+      "rigidity": "table_world",
+      "black_border_size_mm": 65.0,
+      "placement_label": "table right-front",
+      "png": "assets/apriltags/png/tag36h11_id103_world_65mm.png",
+      "svg": "assets/apriltags/svg/tag36h11_id103_world_65mm.svg",
+      "pixel_budget_640x480_at_0.55m": {
+        "size_mm": 65.0,
+        "distance_m": 0.55,
+        "projected_px_front": 89.58181818181818,
+        "projected_px_tilted": 73.38112949476114,
+        "cell_px_front": 11.197727272727272,
+        "cell_px_tilted": 9.172641186845143,
+        "adequate_for_detection": true
+      },
+      "pixel_budget_1280x720_at_0.55m": {
+        "size_mm": 65.0,
+        "distance_m": 0.55,
+        "projected_px_front": 179.16363636363636,
+        "projected_px_tilted": 146.76225898952228,
+        "cell_px_front": 22.395454545454545,
+        "cell_px_tilted": 18.345282373690285,
+        "adequate_for_detection": true
+      }
+    }
+  ],
+  "print_instructions": [
+    "Print PDF at 100% scale (Actual Size, Do Not Scale / Fit to Page OFF).",
+    "Measure the 100.0 mm ruler with a physical millimeter ruler; error must be < 0.5 mm.",
+    "Measure the black square outer border of each cut marker and verify it matches the configured size_m.",
+    "Leave at least 1 cell white border (quiet zone) around every marker."
+  ]
+}

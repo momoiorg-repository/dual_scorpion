@@ -96,12 +96,28 @@ const ReplayButton: React.FC<ReplayButtonProps> = ({ repoId, episodeIndex, onSta
         className="h-7 gap-1.5 border-red-900 bg-red-950/40 text-xs text-red-300 hover:bg-red-950 hover:text-red-200"
       >
         <Square className="h-3 w-3 fill-current" />
-        Stop robot
+        実機停止 / Stop robot
       </Button>
     );
   }
 
-  if (!robot?.is_clean) return null;
+  if (!robot) return null;
+
+  const canReplay = Boolean(robot.follower_is_clean ?? robot.is_clean);
+  if (!canReplay) {
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        disabled
+        title={robot.follower_clean_reason || "トップ画面のロボット設定（歯車アイコン）で左右 Follower ポートと校正を設定してください"}
+        className="h-7 gap-1.5 border-amber-800/70 bg-amber-950/30 text-xs text-amber-300"
+      >
+        <Bot className="h-3.5 w-3.5" />
+        実機再生不可（{robot.follower_clean_reason || "ロボット設定を確認"}）
+      </Button>
+    );
+  }
 
   const start = async () => {
     setPhase("starting");
@@ -114,6 +130,7 @@ const ReplayButton: React.FC<ReplayButtonProps> = ({ repoId, episodeIndex, onSta
           follower_config: robot.follower_config,
           dataset_repo_id: repoId,
           episode_index: episodeIndex,
+          ...(robot.robot_model === "dual_scorpion" ? { move_to_initial_pose: true } : {}),
         },
         action: "Replay",
       });
@@ -144,7 +161,7 @@ const ReplayButton: React.FC<ReplayButtonProps> = ({ repoId, episodeIndex, onSta
       ) : (
         <Bot className="h-3.5 w-3.5" />
       )}
-      Play on robot
+      Play on robot（実機再生）
     </Button>
   );
 };

@@ -90,9 +90,10 @@ interface Props {
   pinBundledModel?: boolean;
   recordedFrame?: { joints: Record<string, number>; motor_positions: Record<string, number> };
   visualMapping?: ScorpionVisualMapping;
+  overlay?: { color: string; points: (number[] | null)[] }[];
 }
 
-const UrdfViewer: React.FC<Props> = ({ robotModel = "so101", recordedFrame, visualMapping, pinBundledModel = false }) => {
+const UrdfViewer: React.FC<Props> = ({ robotModel = "so101", recordedFrame, visualMapping, pinBundledModel = false, overlay }) => {
   const { baseUrl, fetchWithHeaders } = useApi();
   const scorpion = robotModel === "dual_scorpion";
   const containerRef = useRef<HTMLDivElement>(null);
@@ -106,6 +107,7 @@ const UrdfViewer: React.FC<Props> = ({ robotModel = "so101", recordedFrame, visu
   const cleanupAnimationRef = useRef<(() => void) | null>(null);
   const viewerRef = useRef<URDFViewerElement | null>(null);
   const hasInitializedRef = useRef<boolean>(false);
+
 
   useEffect(() => {
     if (!scorpion || visualMapping) return;
@@ -391,6 +393,36 @@ const UrdfViewer: React.FC<Props> = ({ robotModel = "so101", recordedFrame, visu
     defaultUrlModifier,
     alternativeUrdfModels,
   ]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current as (URDFViewerElement & { world?: THREE.Object3D }) | null;
+    if (!viewer?.world || !overlay?.length) return;
+    const group = new THREE.Group();
+    const axes = new THREE.AxesHelper(0.12);
+    group.add(axes);
+    viewer.world.add(group);
+    const dispose = [() => {
+      axes.geometry.dispose();
+      (Array.isArray(axes.material) ? axes.material : [axes.material]).forEach(material => material.dispose());
+    }];
+    for (const layer of overlay) {
+      const material = new THREE.LineBasicMaterial({ color: layer.color });
+      dispose.push(() => material.dispose());
+      let points: THREE.Vector3[] = [];
+      for (const point of [...layer.points, null]) {
+        if (point) points.push(new THREE.Vector3(point[0], point[1], point[2]));
+        else if (points.length) {
+          if (points.length > 1) {
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            group.add(new THREE.Line(geometry, material));
+            dispose.push(() => geometry.dispose());
+          }
+          points = [];
+        }
+      }
+    }
+    return () => { group.removeFromParent(); dispose.forEach(cleanup => cleanup()); };
+  }, [overlay]);
 
   return (
     <div

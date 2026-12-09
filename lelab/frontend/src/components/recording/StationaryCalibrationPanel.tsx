@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { HumanGripperRulerDiagram } from "./HumanGripperRulerDiagram";
 
 type Side = "left" | "right";
 type TargetArms = "right" | "left" | "both";
@@ -198,7 +199,7 @@ function playTone(freq: number, durationMs = 110) {
 
 export default function StationaryCalibrationPanel({
   open, arm, setArm, referenceId, setReferenceId, api, baseUrl, locked, tracking,
-  initialPivotPairs, defaultDeskMode = "desk_5pt", onApplied, onActiveChange,
+  initialPivotPairs, defaultDeskMode = "desk_5pt", defaultOffsetMode, onApplied, onActiveChange,
 }: {
   open: boolean;
   arm: Side;
@@ -211,6 +212,7 @@ export default function StationaryCalibrationPanel({
   tracking?: StationaryTrackingDefaults;
   initialPivotPairs?: Partial<Record<Side, PivotPairInfo>>;
   defaultDeskMode?: DeskCalibrationMode;
+  defaultOffsetMode?: OffsetMode;
   onApplied?: (applied: AppliedStationaryCalibration) => void;
   onActiveChange?: (active: boolean) => void;
 }) {
@@ -222,14 +224,16 @@ export default function StationaryCalibrationPanel({
   const [neutralPreset, setNeutralPreset] = useState<NeutralPreset>("forward_cam_up");
   const [targetArms, setTargetArms] = useState<TargetArms>(hasBothInitial ? "both" : arm);
   const [touchSide, setTouchSide] = useState<Side>(arm);
-  const [offsetMode, setOffsetMode] = useState<OffsetMode>(hasInitialPivot ? "pivot" : "manual");
+  const [offsetMode, setOffsetMode] = useState<OffsetMode>(
+    defaultOffsetMode ?? (hasInitialPivot ? "pivot" : "manual"),
+  );
   const [userChoseArms, setUserChoseArms] = useState(false);
-  const [userChoseOffsetMode, setUserChoseOffsetMode] = useState(false);
+  const [userChoseOffsetMode, setUserChoseOffsetMode] = useState(Boolean(defaultOffsetMode));
 
   const [sensorId, setSensorId] = useState(tracking?.sensor_id || `mocopi-${arm}-wrist`);
   const [mountId, setMountId] = useState(tracking?.mount_id || "wrist-strap");
   const [evidence, setEvidence] = useState("固定指先端を机の基準点へ接触");
-  const [wristMm, setWristMm] = useState("0 70 0");
+  const [wristMm, setWristMm] = useState("0 0 0");
   const [direction, setDirection] = useState<"plus_y" | "minus_y">("plus_y");
   const [originText, setOriginText] = useState(() => (arm === "right" ? "0.05 0.15 0" : "-0.25 0.15 0"));
   const [dxM, setDxM] = useState(0.15);
@@ -620,14 +624,18 @@ export default function StationaryCalibrationPanel({
       <div className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
         <p className="font-medium">
           {deskMode === "neutral_pose"
-            ? "ニュートラル姿勢で一発合わせ（机の5点計測なし・Calibration JSON 作成）"
+            ? offsetMode === "manual"
+              ? "定規でシンプル手測定 ＋ ニュートラル姿勢一発合わせ（Pivot なし・机の5点不要）"
+              : "ニュートラル姿勢で一発合わせ（机の5点計測なし・Calibration JSON 作成）"
             : offsetMode === "pivot"
               ? "Pivot 結果を引き継いで、机の5点と向きを合わせます（Calibration JSON 作成）"
-              : "静止タッチ校正（Pivot なし・手入力オフセット）"}
+              : "静止タッチ校正（Pivot なし・定規で手測定）"}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
           {deskMode === "neutral_pose"
-            ? <>机の座標を定規で測る必要はありません。<strong>いつもの位置でグリッパーを正面に構えてボタンを 2 回押すだけ</strong>で、左右の Pivot 結果と組み合わせて収録用 <code>calibration.json</code> を作成します（収録前の 3 点基準タッチも不要になります）。</>
+            ? offsetMode === "manual"
+              ? <>下の図解のとおり<strong>手首センサー中心 → 可動指の付け根ピン（TCP）</strong>を定規で測って mm で入力し、<strong>いつもの位置で正面に構えてボタンを 2 回押すだけ</strong>で収録用 <code>calibration.json</code> が完成します（25秒 Pivot や机5点タッチは不要です）。</>
+              : <>机の座標を定規で測る必要はありません。<strong>いつもの位置でグリッパーを正面に構えてボタンを 2 回押すだけ</strong>で、左右の結果と組み合わせて収録用 <code>calibration.json</code> を作成します。</>
             : <>机の上の決まった <strong>5 点に固定指の先端を順番にタッチ</strong>し、さらに<strong>グリッパーを机の方向へ合わせて数回静止</strong>してボタンを押すだけで、収録用の <code>calibration.json</code> が自動完成します。</>}
         </p>
       </div>
@@ -713,11 +721,11 @@ export default function StationaryCalibrationPanel({
                 <option value="left">左手のみ</option>
               </select>
             </label>
-            <label className="grid min-w-0 gap-1 text-sm">先端距離（オフセット）
+            <label className="grid min-w-0 gap-1 text-sm">TCP オフセット方式（測り方）
               <select className={inputCls + " w-full"} value={offsetMode} disabled={locked || Boolean(busyKey)}
                 onChange={e => { setUserChoseOffsetMode(true); setOffsetMode(e.target.value as OffsetMode); setError(""); }}>
-                <option value="pivot">合格した Pivot 結果を使う（推奨）</option>
-                <option value="manual">Pivot なし・手入力オフセット</option>
+                <option value="manual">定規でシンプルに手測定（Pivot なし・推奨）</option>
+                <option value="pivot">[開発中 / 旧方式] 過去の Pivot スイープ結果を使う</option>
               </select>
             </label>
             <label className="grid min-w-0 gap-1 text-sm">World Reference ID
@@ -741,23 +749,72 @@ export default function StationaryCalibrationPanel({
                 );
               })}
             </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label className="grid min-w-0 gap-1 text-sm">手首→TCP(ヒンジ軸) XYZ [mm]
-                <input className={inputCls + " w-full"} value={wristMm} disabled={locked}
-                  onChange={e => setWristMm(e.target.value)} />
-                <span className="text-xs text-muted-foreground">+Y=指先方向（手首装着は 0 70 0、本体固定は 0 0 0）</span>
-              </label>
-              <label className="grid min-w-0 gap-1 text-sm">Sensor ID
-                <input className={inputCls + " w-full"} value={sensorId} disabled={locked}
-                  onChange={e => setSensorId(e.target.value)} />
-              </label>
-              <label className="grid min-w-0 gap-1 text-sm">Mount ID
-                <input className={inputCls + " w-full"} value={mountId} disabled={locked}
-                  onChange={e => setMountId(e.target.value)} />
-              </label>
-            </div>
-          )}
+          ) : (() => {
+            const parts = wristMm.trim().split(/[\s,]+/).map(Number);
+            const wx = Number.isFinite(parts[0]) ? parts[0] : 0;
+            const wy = Number.isFinite(parts[1]) ? parts[1] : 0;
+            const wz = Number.isFinite(parts[2]) ? parts[2] : 0;
+            const setAxis = (idx: 0 | 1 | 2, val: number) => {
+              const next = [wx, wy, wz];
+              next[idx] = Number.isFinite(val) ? val : 0;
+              setWristMm(next.join(" "));
+            };
+            return (
+              <div className="space-y-3 rounded-lg border bg-muted/20 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium">定規で測る場所：Mocopi センサー中心 → TCP（動く指の付け根ピン）</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => setWristMm("0 70 0")}>
+                      手首バンド標準 (0, 70, 0 mm)
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => setWristMm("0 0 0")}>
+                      グリッパー本体直付 (0, 0, 0 mm)
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid gap-3 md:grid-cols-[minmax(250px,0.84fr)_minmax(0,1.32fr)] md:items-start">
+                  <div className="space-y-2.5">
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <label className="grid min-w-0 gap-1 text-xs">左右ずれ X [mm]（右+ / 左-）
+                        <input className={inputCls + " w-full"} type="number" step="1" aria-label="手首→TCP X mm"
+                          value={wx} disabled={locked} onChange={e => setAxis(0, Number(e.target.value))} />
+                      </label>
+                      <label className="grid min-w-0 gap-1 text-xs">前後の長さ Y [mm]（指先方向 +）
+                        <input className={inputCls + " w-full"} type="number" step="1" aria-label="手首→TCP Y mm"
+                          value={wy} disabled={locked} onChange={e => setAxis(1, Number(e.target.value))} />
+                      </label>
+                      <label className="grid min-w-0 gap-1 text-xs">上下ずれ Z [mm]（カメラ側上 + / 下 -）
+                        <input className={inputCls + " w-full"} type="number" step="1" aria-label="手首→TCP Z mm"
+                          value={wz} disabled={locked} onChange={e => setAxis(2, Number(e.target.value))} />
+                      </label>
+                      <label className="grid min-w-0 gap-1 text-xs">まとめて確認 XYZ [mm]
+                        <input className={inputCls + " w-full"} aria-label="手首→TCP(ヒンジ軸) XYZ [mm]" value={wristMm} disabled={locked}
+                          onChange={e => setWristMm(e.target.value)} />
+                      </label>
+                      <label className="grid min-w-0 gap-1 text-xs">Sensor ID（センサーID）
+                        <input className={inputCls + " w-full"} value={sensorId} disabled={locked}
+                          onChange={e => setSensorId(e.target.value)} />
+                      </label>
+                      <label className="grid min-w-0 gap-1 text-xs">Mount ID（装着位置ID）
+                        <input className={inputCls + " w-full"} value={mountId} disabled={locked}
+                          onChange={e => setMountId(e.target.value)} />
+                      </label>
+                    </div>
+                    <p className="rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                      <strong className="text-foreground">斜めに付いていても斜辺では測りません：</strong>
+                      カメラ上向き（+Z）・指先正面（+Y）に構え、定規を前後 Y・上下 Z・左右 X に別々に当てて測ります。
+                    </p>
+                  </div>
+                  <HumanGripperRulerDiagram
+                    side={primarySide}
+                    xyzMm={[wx, wy, wz]}
+                    showSideToggle={targetArms === "both"}
+                    onSelectSide={setTouchSide}
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           {deskMode === "neutral_pose" ? (
             <div className="space-y-2 rounded-lg border p-3">

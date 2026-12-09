@@ -104,11 +104,11 @@ export default function HardwareReplayDialog({ api, baseUrl, session, attempt, c
   }
 
   const fields: [keyof typeof inputs, string][] = [
-    ["robot_id", "Robot ID"], ["mapping", "Verified arm mapping YAML"],
-    ["limits", "Measured gripper limits YAML"], ["calibration_dir", "Follower calibration folder (optional)"],
-    ["rigidity_report", "Independent rigidity report JSON"], ["cube_report", "Passing Cube report JSON"],
-    ["speed_deg_s", "Maximum arm speed (deg/s)"], ["gripper_speed_percent_s", "Maximum gripper speed (%/s)"],
-    ["speed_factor", "Playback speed factor (0.1–1)"],
+    ["robot_id", "Robot ID（実機ロボット識別子）"], ["mapping", "Verified arm mapping YAML（実機マッピングYAML）"],
+    ["limits", "Measured gripper limits YAML（実測グリッパー可動域YAML）"], ["calibration_dir", "Follower calibration folder (optional)（校正ディレクトリ · 任意）"],
+    ["rigidity_report", "Independent rigidity report JSON（剛性検査レポート · 任意）"], ["cube_report", "Passing Cube report JSON（Cube検証レポート · 片腕時）"],
+    ["speed_deg_s", "Maximum arm speed (deg/s)（腕最大速度 °/s）"], ["gripper_speed_percent_s", "Maximum gripper speed (%/s)（手先最大速度 %/s）"],
+    ["speed_factor", "Playback speed factor (0.1–1)（再生速度倍率）"],
   ];
   const input = "min-w-0 rounded border bg-background px-2 py-1.5 text-sm";
   return <Dialog open={attempt !== null || Boolean(replay)} onOpenChange={open => { if (!open) dismiss(); }}>

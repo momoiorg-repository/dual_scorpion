@@ -14,7 +14,8 @@ import {
 } from "@/lib/scorpionVisualMapping";
 
 const UrdfViewer = lazy(() => import("@/components/UrdfViewer"));
-type Frame = { joints: Record<string, number>; motor_positions: Record<string, number> };
+type Frame = { joints: Record<string, number>; motor_positions: Record<string, number>;
+  model_compatibility?: { viewer_mjcf_sha256: string } };
 
 function readSelectedRobotName(): string | null {
   try {
@@ -176,7 +177,7 @@ export default function ScorpionEpisodeViewer({
           onClick={() => setOpen((value) => !value)}
           className="border-gray-800 bg-gray-950 text-gray-300 hover:bg-gray-900 hover:text-white"
         >
-          {open ? "Hide joint viewer" : "Show joint viewer"}
+          {open ? "Hide joint viewer（3Dビューアを閉じる）" : "Show joint viewer（3D関節ビューア）"}
         </Button>
         {open && frame && !hasBackendMapping && !simulationOnly && (
           <Button
@@ -185,7 +186,7 @@ export default function ScorpionEpisodeViewer({
             onClick={() => setShowAlign((value) => !value)}
             className="border-gray-800 bg-gray-950 text-sky-300 hover:bg-gray-900 hover:text-sky-200"
           >
-            {showAlign ? "Hide 3D alignment" : "Adjust 3D alignment"}
+            {showAlign ? "Hide 3D alignment（位置合わせを隠す）" : "Adjust 3D alignment（3D位置合わせ調整）"}
           </Button>
         )}
       </div>
@@ -194,6 +195,9 @@ export default function ScorpionEpisodeViewer({
         error ? <p role="alert" className="text-sm text-red-400">{error}</p>
           : frame ? (
             <div className="space-y-3">
+              {frame.model_compatibility && <p className="text-xs text-muted-foreground">
+                Latest With Camera geometry is shown using the recording’s compatible joint frames.
+              </p>}
               <div className="h-[440px] overflow-hidden rounded-md border border-gray-800">
                 <Suspense fallback={<p className="p-4 text-gray-400">Loading robot model…</p>}>
                   <UrdfViewer

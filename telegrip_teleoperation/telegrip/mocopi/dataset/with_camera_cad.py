@@ -49,15 +49,25 @@ def require_model(config):
     return result
 
 
+# G-Fun/C270 base inertia update (c9f12383) preserves the 16 joint definitions and visual gripper endpoints.
+_COMPATIBLE_VIEW_MJCF_SHAS = frozenset(
+    {
+        "fbca506c9be338ebd431af3a8b05a98909b47e5038a1b106f81562b02e1b8772",
+        "52fb9de4d9e684c567441e1ccba8cb26b68878d5b16ab805e296ed430cdec460",
+    }
+)
+
+
 def view_gripper_endpoints(config, side, mapping=None):
-    """Read the existing visualization endpoints for this exact With Camera model."""
+    """Read the existing visualization endpoints for compatible With Camera models."""
     model_sha = require_model(config)["mjcf"]["sha256"]
+    allowed_shas = _COMPATIBLE_VIEW_MJCF_SHAS if model_sha in _COMPATIBLE_VIEW_MJCF_SHAS else {model_sha}
     paths = [Path(mapping)] if mapping else sorted((ROOT / "config/mocopi/hardware").glob("*.yaml"))
     matches = []
     for path in paths:
         payload = path.read_bytes()
         doc = yaml.safe_load(payload)
-        if not isinstance(doc, dict) or doc.get("mujoco_model_sha256") != model_sha:
+        if not isinstance(doc, dict) or doc.get("mujoco_model_sha256") not in allowed_shas:
             continue
         values = doc.get("view_gripper_deg", {}).get(side)
         if values:
@@ -69,10 +79,12 @@ def view_gripper_endpoints(config, side, mapping=None):
                 or endpoints[0] == endpoints[1]
             ):
                 raise ValueError(f"Invalid {side} gripper endpoints in {path.name}")
-            matches.append((*endpoints.tolist(), path.name, hashlib.sha256(payload).hexdigest()))
+            exact_match = doc.get("mujoco_model_sha256") == model_sha
+            matches.append((*endpoints.tolist(), exact_match, path.name, hashlib.sha256(payload).hexdigest()))
     if not matches or len({item[:2] for item in matches}) != 1:
         raise ValueError(f"Select a With Camera mapping with unambiguous {side} gripper endpoints")
-    closed, opened, name, digest = matches[0]
+    exact_matches = [item for item in matches if item[2]]
+    closed, opened, _, name, digest = (exact_matches or matches)[0]
     return closed, opened, {"mapping": name, "sha256": digest}
 
 

@@ -348,6 +348,11 @@ class RolloutConfig:
     # positions captured at startup before disconnecting.  Set to False to
     # leave the robot in its final achieved pose at shutdown.
     return_to_initial_position: bool = True
+    # Optional JSON file specifying an episode-0 / dataset start pose dict
+    # ({joint.pos: value} or {"initial_pose": {...}}) to reach cleanly before
+    # autonomous policy inference begins.
+    start_pose_path: str | None = None
+    start_pose_max_deg_s: float = 12.0
 
     # Torch compile
     use_torch_compile: bool = False

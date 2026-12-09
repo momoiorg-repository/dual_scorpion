@@ -30,6 +30,8 @@ export interface RobotRecord {
   follower_config: string;
   cameras: CameraConfig[];
   is_clean: boolean;
+  follower_is_clean?: boolean;
+  follower_clean_reason?: string | null;
 }
 
 const SELECTED_KEY = "lelab.selectedRobot";
@@ -79,8 +81,13 @@ export const useRobots = () => {
           if (error) toast({ title: "Invalid camera rotation", description: `${r.name}: ${error}`, variant: "destructive" });
         }
         setRecords(next);
-        // Drop the selection if the underlying record vanished (deleted from another tab)
-        setSelectedName((prev) => (prev && prev in next ? prev : null));
+        // Drop the selection if the underlying record vanished (deleted from another tab),
+        // or auto-select when exactly one clean robot is configured and none was chosen yet.
+        setSelectedName((prev) => {
+          if (prev && prev in next) return prev;
+          const clean = Object.keys(next).filter((name) => next[name].follower_is_clean ?? next[name].is_clean);
+          return clean.length === 1 ? clean[0] : (Object.keys(next).length === 1 ? Object.keys(next)[0] : null);
+        });
       } catch (e) {
         if (!cancelled) {
           console.error("Failed to fetch robots:", e);

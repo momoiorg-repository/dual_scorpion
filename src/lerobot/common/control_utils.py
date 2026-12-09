@@ -250,3 +250,80 @@ def follower_smooth_move_to(
         interp = {k: current[k] * (1 - t) + target[k] * t if k in target else current[k] for k in current}
         robot.send_action(interp)
         time.sleep(1 / fps)
+
+
+def move_robot_to_pose(
+    robot,
+    target_pose: dict[str, float],
+    *,
+    max_arm_deg_s: float = 12.0,
+    max_gripper_pct_s: float = 25.0,
+    fps: int = 30,
+    stop_event: Any = None,
+) -> bool:
+    """Smoothly move a follower robot to ``target_pose`` with bounded per-second speed.
+
+    Reads the current encoder pose (preferring joint-only ``get_joint_positions()``
+    when available), computes a duration ensuring step deltas fit within per-tick
+    safety limits, and interpolates linearly until reaching ``target_pose``.
+    Returns ``True`` if the move completed, ``False`` if interrupted via ``stop_event``.
+    """
+    if hasattr(robot, "get_joint_positions"):
+        raw_obs = robot.get_joint_positions()
+    else:
+        raw_obs = robot.get_observation()
+    current = {
+        key: float(val)
+        for key, val in raw_obs.items()
+        if key.endswith(".pos") and np.isfinite(float(val))
+    }
+    target = {key: float(val) for key, val in target_pose.items() if key in current}
+    if not target:
+        return True
+
+    arm_deltas = [abs(target[k] - current[k]) for k in target if not k.endswith("gripper.pos")]
+    grip_deltas = [abs(target[k] - current[k]) for k in target if k.endswith("gripper.pos")]
+    max_arm_delta = max(arm_deltas, default=0.0)
+    max_grip_delta = max(grip_deltas, default=0.0)
+    if max_arm_delta <= 0.5 and max_grip_delta <= 1.0:
+        robot.send_action({k: target.get(k, current[k]) for k in current})
+        return True
+
+    arm_dur = max_arm_delta / max(float(max_arm_deg_s), 1.0)
+    grip_dur = max_grip_delta / max(float(max_gripper_pct_s), 1.0)
+    duration_s = max(0.5, arm_dur, grip_dur)
+    eff_fps = max(int(fps), 10)
+    steps = max(int(np.ceil(duration_s * eff_fps)), 1)
+    dt = 1.0 / eff_fps
+
+    for step in range(1, steps + 1):
+        if stop_event is not None and stop_event.is_set():
+            return False
+        t = step / steps
+        interp = {k: current[k] * (1.0 - t) + target.get(k, current[k]) * t for k in current}
+        robot.send_action(interp)
+        time.sleep(dt)
+
+    # Confirm the arm actually reached the initial pose (allow short catch-up settle if servo lagged).
+    settle_deadline = time.monotonic() + 3.0
+    final_goal = {k: target.get(k, current[k]) for k in current}
+    while True:
+        obs_after = robot.get_joint_positions() if hasattr(robot, "get_joint_positions") else robot.get_observation()
+        rem = {
+            k: abs(final_goal[k] - float(obs_after[k]))
+            for k in target
+            if k in obs_after and not k.endswith("gripper.pos") and np.isfinite(float(obs_after[k]))
+        }
+        if not rem or max(rem.values()) <= 4.0:
+            return True
+        if time.monotonic() >= settle_deadline:
+            worst_k = max(rem, key=rem.get)
+            raise RuntimeError(
+                f"初期姿勢へ到達できませんでした ({worst_k}: 残り {rem[worst_k]:.1f}°)。"
+                "ロボットの 12V 電源・トルク・物理干渉を確認してください。"
+            )
+        if stop_event is not None and stop_event.is_set():
+            return False
+        robot.send_action(final_goal)
+        time.sleep(dt)
+    return True

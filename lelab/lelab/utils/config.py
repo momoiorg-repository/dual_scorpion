@@ -474,6 +474,33 @@ def delete_robot_record(name: str) -> bool:
     return True
 
 
+def follower_record_status(record: dict) -> tuple[bool, str | None]:
+    """Check whether follower-only actions (dataset replay / inference) have valid ports & calibration."""
+    if not record:
+        return False, "ロボット設定が選択されていません"
+    if record.get("robot_model") == "dual_scorpion":
+        from ..hardware import calibration_directory, calibration_id, validate_ports
+
+        left = str(record.get("follower_left_port", "") or "")
+        right = str(record.get("follower_right_port", "") or "")
+        try:
+            validate_ports(left, right)
+            follower = calibration_id(record.get("follower_config", ""))
+        except ValueError as exc:
+            return False, f"Follower ポート/設定を確認してください ({exc})"
+        cal_path = calibration_directory("follower", follower) / f"{follower}.json"
+        if not cal_path.is_file():
+            return False, f"Follower 校正ファイルが見つかりません: {cal_path.name}"
+        return True, None
+    port = str(record.get("follower_port", "") or "")
+    cfg = str(record.get("follower_config", "") or "")
+    if not port.strip() or not cfg.strip():
+        return False, "Follower ポートと校正設定を指定してください"
+    if not os.path.exists(os.path.join(FOLLOWER_CONFIG_PATH, cfg)):
+        return False, f"Follower 校正ファイルが見つかりません: {cfg}"
+    return True, None
+
+
 def is_robot_record_clean(record: dict) -> bool:
     """
     A record is 'clean' when all four operational fields are populated AND both

@@ -1,7 +1,9 @@
 """LeLab adapter for Telegrip's shared episode recorder."""
 
+import inspect
 import json
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -35,6 +37,7 @@ ACTIVE_PHASES = {
 }
 _registry = {}
 _jobs = {}
+_camera_preview_active = False
 _stationary_session = None
 _replay_preflights = {}
 _lock = threading.RLock()
@@ -69,8 +72,8 @@ class StartRequest(BaseModel):
     park: list[float] | None = None
     obstacles: str | None = None
     cube_scene: str | None = None
-    ik_mode: str = "hand-6dof"
-    conversion: Literal["batch", "episode"] = "batch"
+    ik_mode: str = "trajectory-opt"
+    conversion: Literal["defer", "batch", "episode"] = "defer"
     reference_points: list[dict] = Field(default_factory=list, max_length=30)
     preview: bool = True
     raw_only: bool = False
@@ -145,7 +148,7 @@ class StationaryCalibrationStart(BaseModel):
     sensor_id: str = "mocopi-wrist"
     mount_id: str = "wrist-strap"
     physical_contact_evidence: str = "Fixed finger tip aligned to measured desk marks"
-    wrist_to_tcp_mm: list[float] = Field(default_factory=lambda: [0.0, 70.0, 0.0], min_length=3, max_length=3)
+    wrist_to_tcp_mm: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
     pivot_sources: dict[Literal["left", "right"], PivotSource] = Field(default_factory=dict)
     table_marks_base_m: dict[Literal["origin", "x_inward", "y_along"], list[float]] | None = None
     max_registration_mm: float = Field(50.0, gt=0, le=150)
@@ -179,6 +182,8 @@ class EpisodeJob(BaseModel):
     command: Literal["compare", "replay", "cube"]
     attempt: int = Field(ge=0)
     scene: str | None = None
+    include_temporal: bool = False
+    modes: list[str] | None = None
 
 
 class RebuildRequest(BaseModel):
@@ -186,10 +191,43 @@ class RebuildRequest(BaseModel):
     repo_id: str
     attempts: list[int] = Field(min_length=1, max_length=1000)
     ik_mode: str
+    overwrite: bool = False
+    follower_output_repo_id: str | None = None
+    mapping: str | None = None
+    limits: str | None = None
 
 
 class PlaybackRequest(BaseModel):
     calibration: str | None = None
+
+
+class EpisodeIkCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ik_mode: str | None = None
+
+
+class EpisodeEditSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keep_segments: list[list[float]] = Field(min_length=1, max_length=200)
+    recheck_ik: bool = True
+    ik_mode: str | None = None
+
+
+class LocateHardwareSourceRequest(BaseModel):
+    repo_id: str
+    episode_index: int = Field(ge=0)
+
+
+class FollowerExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_repo_id: str
+    output_repo_id: str
+    mapping: str = ""
+    limits: str | None = None
+    robot_id: str | None = None
+    allow_partial_mapping: bool = False
+    overwrite: bool = False
+    conversion_mode: Literal["mapped_ik_bounded", "mapped_raw", "identity_raw"] = "mapped_ik_bounded"
 
 
 class ReplayPreflight(BaseModel):
@@ -296,7 +334,8 @@ _OFFLINE_JOB_KINDS = frozenset(
 
 def active():
     return (
-        bool(_stationary_session and _stationary_session.active)
+        _camera_preview_active
+        or bool(_stationary_session and _stationary_session.active)
         or any(item.worker and item.worker.is_alive() for item in tuple(_registry.values()))
         or any(
             job.get("kind") == "camera-test" and job["status"] == "running" for job in tuple(_jobs.values())
@@ -309,6 +348,8 @@ def _busy_reasons(*, ignore_stationary: bool = False, ignore_offline_jobs: bool 
     from .calibrate import calibration_manager
 
     reasons: list[str] = []
+    if _camera_preview_active:
+        reasons.append("camera preview")
     if not ignore_stationary and _stationary_session and _stationary_session.active:
         reasons.append("calibration capture session")
     if any(item.worker and item.worker.is_alive() for item in tuple(_registry.values())):
@@ -337,10 +378,14 @@ def _busy_reasons(*, ignore_stationary: bool = False, ignore_offline_jobs: bool 
 
 
 def _ensure_idle(*, allow_stationary_replace: bool = False, ignore_offline_jobs: bool = False):
+    from . import tracking_studio
+
     reasons = _busy_reasons(
         ignore_stationary=allow_stationary_replace,
         ignore_offline_jobs=ignore_offline_jobs,
     )
+    if tracking_studio.capture_hardware_busy():
+        reasons.append("Tracking Studio capture")
     if reasons:
         raise ValueError(f"Stop the current recording or device session first ({', '.join(reasons)})")
 
@@ -358,22 +403,66 @@ def serial_ports():
     return {"ports": stable + available, "by_id": by_id}
 
 
+def _is_editable_ik_row(settings: dict, item: dict) -> bool:
+    """Return True when a rejected take passed sync and can be edited/rebuilt."""
+    return bool(
+        settings.get("calibration")
+        and item.get("status") == "rejected"
+        and (item.get("quality") or {}).get("passes")
+        and item.get("reference")
+        and (item.get("metrics") or {}).get("blocking_frames")
+    )
+
+
 @router.get("/sessions")
 def sessions():
     result = []
     for path in sorted(STATE_DIR.glob("*/recording.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-        row = json.loads(path.read_text())
+        try:
+            row = json.loads(path.read_text())
+            stat_mtime = path.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+        episodes = row.get("episodes") or []
+        settings = row.get("settings") or {}
+        saved = sum(item.get("status") in ("accepted", "converted") for item in episodes)
+        editable = sum(
+            item.get("status") in ("accepted", "converted") or _is_editable_ik_row(settings, item)
+            for item in episodes
+        )
         result.append(
             {
                 "id": path.parent.name,
-                "phase": row["phase"],
-                "settings": row["settings"],
-                "saved_episodes": sum(
-                    item["status"] in ("accepted", "converted") for item in row["episodes"]
-                ),
+                "phase": row.get("phase"),
+                "settings": settings,
+                "saved_episodes": saved,
+                "editable_episodes": editable,
+                "attempted_episodes": len(episodes),
+                "converted_episodes": sum(item.get("status") == "converted" for item in episodes),
+                "rejected_episodes": sum(item.get("status") == "rejected" for item in episodes),
+                "updated_at": stat_mtime,
+                "dataset": row.get("dataset"),
             }
         )
     return result
+
+
+@router.delete("/sessions/{id}")
+def delete_session(id: str):
+    if not re.fullmatch(r"[a-f0-9]{32}", id):
+        raise HTTPException(404, "Unknown recording")
+    root = STATE_DIR / id
+    with _lock:
+        manager = _registry.get(id)
+        if manager and manager.worker and manager.worker.is_alive():
+            raise HTTPException(409, "Stop the active recording before deleting this session")
+        if any(job.get("status") == "running" for job in _jobs.values()):
+            raise HTTPException(409, "Wait for running jobs to finish before deleting this session")
+        if not root.exists():
+            raise HTTPException(404, "Unknown recording")
+        _registry.pop(id, None)
+        shutil.rmtree(root)
+    return {"deleted": id}
 
 
 @router.get("/calibrations")
@@ -434,20 +523,49 @@ def calibration(path: str):
         raise _api_error(exc) from exc
 
 
+def _camera_devices(*, include_unavailable=False):
+    from lerobot.cameras.v4l2 import list_cameras
+
+    devices = list_cameras(include_unavailable=include_unavailable)
+    for device in devices:
+        # Matching USB cameras may publish the same serial number and fight over a by-id link.
+        device["device"] = next(
+            (path for path in device["aliases"] if path.startswith("/dev/v4l/by-path/")), device["device"]
+        )
+    return devices
+
+
 @router.get("/cameras/devices")
 def camera_devices():
     from telegrip.mocopi.config import load_config
 
-    from lerobot.cameras.v4l2 import list_cameras
-
     cfg = load_config(WORKSPACE / "config/mocopi/tracking.yaml")
     return {
-        "devices": list_cameras(include_unavailable=True),
+        "devices": _camera_devices(include_unavailable=True),
         "defaults": {
             "head": cfg["camera"],
             **{f"wrist_{side}": spec for side, spec in cfg.get("wrist_cameras", {}).items()},
         },
     }
+
+
+@router.post("/cameras/previews")
+def preview_cameras():
+    from telegrip.mocopi.dataset.camera_probe import camera_previews
+
+    global _camera_preview_active
+    try:
+        with follower_lock, _lock:
+            _ensure_idle()
+            _camera_preview_active = True
+    except ValueError as exc:
+        raise _api_error(exc) from exc
+    try:
+        devices = _camera_devices()
+        return {"devices": devices, "previews": camera_previews(devices)}
+    finally:
+        with _lock:
+            _camera_preview_active = False
 
 
 @router.post("/cameras/test")
@@ -841,6 +959,310 @@ def take_playback_video(id: str, attempt: int, video_id: str):
     return FileResponse(path, media_type="video/mp4")
 
 
+@router.post("/datasets/locate-hardware-source")
+def locate_hardware_source(body: LocateHardwareSourceRequest):
+    """Locate the managed HumanGripper session/attempt that produced a dataset episode."""
+    from . import episode_media
+
+    try:
+        dataset_dir = episode_media.resolve_dataset_dir(body.repo_id)
+    except Exception:
+        return {"found": False}
+    manifest_path = dataset_dir / "meta" / "human_gripper_dataset.json"
+    if not manifest_path.is_file():
+        return {"found": False}
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        episodes = manifest.get("episodes") or [manifest]
+        target = next((ep for ep in episodes if ep.get("episode_index") == body.episode_index), None)
+        if target is None and 0 <= body.episode_index < len(episodes):
+            target = episodes[body.episode_index]
+        target_sha = (target or {}).get("raw_mocopi_sha256")
+        if not target_sha:
+            return {"found": False}
+        from telegrip.mocopi.dataset import gripper_bundle
+
+        for rec_path in sorted(STATE_DIR.glob("*/recording.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            doc = json.loads(rec_path.read_text(encoding="utf-8"))
+            if (doc.get("settings") or {}).get("fake"):
+                continue
+            for row in doc.get("episodes", []):
+                if row.get("status") != "converted" or not row.get("plan") or not row.get("raw"):
+                    continue
+                moc_path = Path(row["raw"]) / "mocopi.jsonl"
+                if moc_path.is_file() and gripper_bundle.digest(moc_path) == target_sha:
+                    return {"found": True, "session_id": rec_path.parent.name, "attempt": int(row["attempt"])}
+    except (OSError, ValueError, KeyError):
+        return {"found": False}
+    return {"found": False}
+
+
+def _resolve_mapping_file(value: str) -> str:
+    from . import scorpion_view
+
+    raw = (value or "").strip()
+    if not raw:
+        raise ValueError("Mapping YAML を選択してください")
+    candidate = (scorpion_view.SCORPION_MAPPING_DIR / Path(raw).name).resolve()
+    if Path(raw).name == raw and candidate.is_file():
+        return str(candidate)
+    return _path(raw)
+
+
+@router.get("/follower-export/options")
+def get_follower_export_options():
+    """List verified Scorpion mapping files, optional limits YAMLs, and exportable kinematic datasets."""
+    import yaml
+
+    from . import scorpion_view
+
+    mappings = []
+    for name in scorpion_view.list_view_mappings():
+        path = scorpion_view.SCORPION_MAPPING_DIR / name
+        doc: dict = {}
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                doc = loaded
+        except Exception:
+            doc = {}
+        mappings.append(
+            {
+                "name": name,
+                "path": str(path),
+                "robot_id": doc.get("robot_id"),
+                "verified": bool(doc.get("verified")),
+                "verification_status": doc.get("verification_status"),
+            }
+        )
+
+    limits_files = []
+    config_root = WORKSPACE / "config" / "mocopi"
+    if config_root.is_dir():
+        for p in sorted(config_root.glob("*.y*ml")):
+            if "example" in p.name or "tracking" in p.name or "agent" in p.name:
+                continue
+            try:
+                loaded = yaml.safe_load(p.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("sides"), dict) and any(
+                    isinstance(side_doc, dict) and "cad_deg_to_follower_percent" in side_doc
+                    for side_doc in loaded["sides"].values()
+                ):
+                    limits_files.append({"name": p.name, "path": str(p)})
+            except Exception:
+                continue
+
+    kinematic_datasets = []
+    base = HF_LEROBOT_HOME.resolve()
+    if base.is_dir():
+        for manifest_path in sorted(base.glob("*/*/meta/human_gripper_dataset.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            ds_root = manifest_path.parent.parent
+            try:
+                repo_id = ds_root.relative_to(base).as_posix()
+                info = json.loads((ds_root / "meta" / "info.json").read_text(encoding="utf-8"))
+                kinematic_datasets.append(
+                    {
+                        "repo_id": repo_id,
+                        "total_episodes": info.get("total_episodes"),
+                        "fps": info.get("fps"),
+                    }
+                )
+            except Exception:
+                continue
+
+    return {"mappings": mappings, "limits": limits_files, "kinematic_datasets": kinematic_datasets}
+
+
+def _atomic_swap_dataset_dir(staged_out: Path, output_root: Path) -> None:
+    """Replace output_root cleanly once staged_out has completed without half-written state."""
+    if not output_root.exists():
+        staged_out.rename(output_root)
+        return
+    backup = output_root.with_name(f".{output_root.name}.bak-{time.time_ns()}")
+    output_root.rename(backup)
+    try:
+        staged_out.rename(output_root)
+    except BaseException:
+        if backup.exists() and not output_root.exists():
+            backup.rename(output_root)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+
+
+def _prepare_follower_export_params(
+    output_repo_id: str,
+    mapping: str,
+    limits: str | None,
+    *,
+    overwrite: bool,
+    conversion_mode: str = "mapped_ik_bounded",
+) -> tuple[str, Path, str | None, str | None, str | None]:
+    out_repo = output_repo_id.strip().strip("/")
+    if not out_repo or "\\" in out_repo or ".." in out_repo.split("/"):
+        raise ValueError("出力先 Repo ID は 'namespace/name' の形式で指定してください")
+    output_root = (HF_LEROBOT_HOME / out_repo).resolve()
+    if not output_root.is_relative_to(HF_LEROBOT_HOME.resolve()):
+        raise ValueError("出力先が LeRobot データセット領域外です")
+    if output_root.exists():
+        if not overwrite:
+            raise ValueError(f"出力先 {out_repo} は既に存在します（別名にするか上書きを許可してください）")
+        if not (output_root / "meta" / "dual_scorpion_follower_export.json").is_file():
+            raise ValueError(f"既存データセット {out_repo} は手動または別形式のため上書きできません")
+    from lerobot.utils.constants import HF_LEROBOT_CALIBRATION
+
+    mapping_file = _resolve_mapping_file(mapping) if (mapping.strip() or conversion_mode != "identity_raw") else None
+    limits_file = _path(limits) if (limits and limits.strip()) else None
+    cal_dir = HF_LEROBOT_CALIBRATION / "robots" / "dual_scorpion_follower"
+    return out_repo, output_root, mapping_file, limits_file, (str(cal_dir) if cal_dir.is_dir() else None)
+
+
+def _execute_follower_export(
+    source_dir: Path,
+    out_repo: str,
+    output_root: Path,
+    mapping_file: str | None,
+    limits_file: str | None,
+    cal_dir: str | None,
+    *,
+    overwrite: bool,
+    robot_id: str | None = None,
+    allow_partial_mapping: bool = False,
+    conversion_mode: str = "mapped_ik_bounded",
+) -> dict:
+    from telegrip.mocopi.dataset.hardware_dataset import export_human_gripper_follower_dataset
+
+    staged_out = output_root
+    temp_out = None
+    if output_root.exists() and overwrite:
+        temp_out = output_root.with_name(f".{output_root.name}.tmp-{time.time_ns()}")
+        staged_out = temp_out
+    try:
+        manifest = export_human_gripper_follower_dataset(
+            source_dir,
+            mapping_file,
+            staged_out,
+            out_repo,
+            limits_path=limits_file,
+            calibration_dir=cal_dir,
+            robot_id=robot_id,
+            allow_partial_mapping=allow_partial_mapping,
+            conversion_mode=conversion_mode,
+        )
+        if temp_out is not None:
+            _atomic_swap_dataset_dir(temp_out, output_root)
+    except BaseException:
+        if temp_out is not None and temp_out.exists():
+            shutil.rmtree(temp_out, ignore_errors=True)
+        raise
+    return {
+        "kind": "follower-export",
+        "exported_repo_id": manifest["repo_id"],
+        "robot_type": manifest["robot_type"],
+        "conversion_mode": manifest.get("conversion_mode", conversion_mode),
+        "episodes": len(manifest["episodes"]),
+        "cameras": manifest["cameras"],
+        "initial_pose": manifest["initial_pose"],
+        "hardware_limits_verified": bool(manifest.get("hardware_limits_verified")),
+        "re_solved_episodes": manifest.get("re_solved_episodes", []),
+        "clamped_values_count": int(manifest.get("clamped_values_count", 0)),
+        "warnings": manifest.get("warnings", []),
+        "files": [],
+    }
+
+
+@router.post("/datasets/export-follower")
+def export_dataset_for_follower(body: FollowerExportRequest):
+    """Export a converted HumanGripper (CAD deg) dataset into dual_scorpion_follower motor units for ACT."""
+    from . import episode_media
+
+    try:
+        source_dir = episode_media.resolve_dataset_dir(body.source_repo_id)
+        out_repo, output_root, mapping_file, limits_file, cal_dir = _prepare_follower_export_params(
+            body.output_repo_id,
+            body.mapping,
+            body.limits,
+            overwrite=body.overwrite,
+            conversion_mode=body.conversion_mode,
+        )
+        return _job(
+            lambda _root: _execute_follower_export(
+                source_dir,
+                out_repo,
+                output_root,
+                mapping_file,
+                limits_file,
+                cal_dir,
+                overwrite=body.overwrite,
+                robot_id=body.robot_id,
+                allow_partial_mapping=body.allow_partial_mapping,
+                conversion_mode=body.conversion_mode,
+            ),
+            kind="follower-export",
+        )
+    except (ValueError, OSError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.get("/sessions/{id}/attempt/{attempt}/editor")
+def get_attempt_editor(id: str, attempt: int):
+    from .mocopi_editor import get_editor_state
+
+    if attempt < 0:
+        raise HTTPException(400, "Attempt must be nonnegative")
+    try:
+        return get_editor_state(_manager(id), attempt)
+    except (ValueError, OSError, KeyError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/sessions/{id}/attempt/{attempt}/editor/check-ik")
+def check_attempt_ik(id: str, attempt: int, body: EpisodeIkCheckRequest):
+    from .mocopi_editor import check_take_ik
+
+    if attempt < 0:
+        raise HTTPException(400, "Attempt must be nonnegative")
+    if active():
+        raise HTTPException(409, "録画完了後に IK チェックを実行してください")
+    try:
+        return check_take_ik(_manager(id), attempt, ik_mode=body.ik_mode)
+    except (ValueError, OSError, KeyError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/sessions/{id}/attempt/{attempt}/editor/save")
+def save_attempt_editor(id: str, attempt: int, body: EpisodeEditSaveRequest):
+    from .mocopi_editor import edit_attempt
+
+    if attempt < 0:
+        raise HTTPException(400, "Attempt must be nonnegative")
+    if active():
+        raise HTTPException(409, "録画完了後にエピソード編集を保存してください")
+    try:
+        return edit_attempt(
+            _manager(id),
+            attempt,
+            body.keep_segments,
+            recheck_ik=body.recheck_ik,
+            ik_mode=body.ik_mode,
+        )
+    except (ValueError, OSError, KeyError) as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post("/sessions/{id}/attempt/{attempt}/editor/reset")
+def reset_attempt_editor(id: str, attempt: int):
+    from .mocopi_editor import reset_attempt_edits
+
+    if attempt < 0:
+        raise HTTPException(400, "Attempt must be nonnegative")
+    if active():
+        raise HTTPException(409, "録画完了後に元データへ戻してください")
+    try:
+        return reset_attempt_edits(_manager(id), attempt)
+    except (ValueError, OSError, KeyError) as exc:
+        raise _api_error(exc) from exc
+
+
 @router.post("/sessions/{id}/rebuild/dataset")
 def rebuild_dataset(id: str, body: RebuildRequest):
     from telegrip.mocopi.dataset import episode_batch, gripper_pipeline
@@ -850,15 +1272,33 @@ def rebuild_dataset(id: str, body: RebuildRequest):
         raise HTTPException(409, "Finish capture and select a HumanGripper recording")
     if not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", body.repo_id
-    ) or body.ik_mode not in (*gripper_pipeline.IK_MODES, gripper_pipeline.COLLISION_IK):
+    ) or body.ik_mode not in gripper_pipeline.SUPPORTED_IK_MODES:
         raise HTTPException(400, "Enter a new namespace/dataset Repo ID and select a valid IK mode")
     output = (HF_LEROBOT_HOME / body.repo_id).resolve()
-    if not output.is_relative_to(HF_LEROBOT_HOME.resolve()) or output.exists():
+    if not output.is_relative_to(HF_LEROBOT_HOME.resolve()):
         raise HTTPException(409, "Choose a new local Repo ID")
+    if output.exists():
+        if not body.overwrite:
+            raise HTTPException(409, "Choose a new local Repo ID")
+        if not (output / "meta" / "human_gripper_dataset.json").is_file():
+            raise HTTPException(409, "Existing dataset cannot be safely overwritten")
+    follower_params = None
+    if body.follower_output_repo_id is not None:
+        if not body.mapping:
+            raise HTTPException(400, "Select a Mapping YAML for Follower ACT export")
+        try:
+            follower_params = _prepare_follower_export_params(
+                body.follower_output_repo_id,
+                body.mapping,
+                body.limits,
+                overwrite=body.overwrite,
+            )
+        except (ValueError, OSError) as exc:
+            raise _api_error(exc) from exc
     rows = {
         item["attempt"]: item
         for item in manager.status()["episodes"]
-        if item["status"] in ("converted", "accepted")
+        if item["status"] in ("converted", "accepted") or item.get("can_retry_ik")
     }
     selected = sorted(set(body.attempts))
     if any(attempt not in rows for attempt in selected):
@@ -869,6 +1309,25 @@ def rebuild_dataset(id: str, body: RebuildRequest):
         raise _api_error(exc) from exc
 
     def run(root):
+        from telegrip.mocopi.ik_temporal import cad_joint_limits_from_mapping
+
+        joint_limits_by_side = None
+        if follower_params is not None:
+            joint_limits_by_side = cad_joint_limits_from_mapping(
+                follower_params[2], calibration_dir=follower_params[4], margin_deg=1.5
+            )
+        else:
+            from lerobot.utils.constants import HF_LEROBOT_CALIBRATION
+            from . import scorpion_view
+
+            mappings = scorpion_view.list_view_mappings()
+            if len(mappings) == 1:
+                cal_dir = HF_LEROBOT_CALIBRATION / "robots" / "dual_scorpion_follower"
+                joint_limits_by_side = cad_joint_limits_from_mapping(
+                    scorpion_view.SCORPION_MAPPING_DIR / mappings[0],
+                    calibration_dir=(str(cal_dir) if cal_dir.is_dir() else None),
+                    margin_deg=1.5,
+                )
         entries = []
         for attempt in selected:
             row = manager._make_plan(
@@ -876,13 +1335,34 @@ def rebuild_dataset(id: str, body: RebuildRequest):
                 mode=body.ik_mode,
                 destination=root / f"take-{attempt}",
                 calibration_path=calibration_path,
+                **({"joint_limits_by_side": joint_limits_by_side} if joint_limits_by_side is not None else {}),
             )
             entries.append({**row, "calibration": calibration_path})
-        result = episode_batch.build(manager.config, entries, output, body.repo_id)
+        staged = output.with_name(f".{output.name}.tmp-{time.time_ns()}") if output.exists() and body.overwrite else output
+        try:
+            result = episode_batch.build(manager.config, entries, staged, body.repo_id)
+            if staged != output:
+                _atomic_swap_dataset_dir(staged, output)
+        except BaseException:
+            if staged != output and staged.exists():
+                shutil.rmtree(staged, ignore_errors=True)
+            raise
         result.pop("indices", None)
+        result["ik_mode"] = body.ik_mode
+        if follower_params is not None:
+            out_repo, out_root, mapping_file, limits_file, cal_dir = follower_params
+            result["follower_export"] = _execute_follower_export(
+                output,
+                out_repo,
+                out_root,
+                mapping_file,
+                limits_file,
+                cal_dir,
+                overwrite=body.overwrite,
+            )
         return result
 
-    return _job(run)
+    return _job(run, kind="rebuild-dataset")
 
 
 @router.post("/sessions/{id}/verify/dataset")
@@ -1051,6 +1531,11 @@ def evaluate(id: str, body: EpisodeJob):
     ):
         raise HTTPException(409, "This take has no synchronized input for the selected evaluation")
 
+    if body.modes is not None and (
+        not body.modes or any(m not in gripper_pipeline.SUPPORTED_IK_MODES for m in body.modes)
+    ):
+        raise HTTPException(400, "Select supported IK modes for comparison")
+
     def run(root):
         if body.command == "compare":
             destination = root / "comparison"
@@ -1078,13 +1563,55 @@ def evaluate(id: str, body: EpisodeJob):
                     "files": files,
                     "plot": next((name for name in files if "tcp" in name and name.endswith(".png")), None),
                 }
-            result = manager._make_plan(row, compare=True, destination=destination)
+            started_at = time.monotonic()
+            planned_modes = list(body.modes or ())
+            completed_modes: list[str] = []
+
+            def publish_progress(step_idx: int, total: int, current_mode: str | None, stage: str) -> None:
+                if stage == "done" and current_mode and current_mode not in completed_modes:
+                    completed_modes.append(current_mode)
+                _jobs[root.name] = {
+                    "status": "running",
+                    "kind": "evaluation-compare",
+                    "attempt": row["attempt"],
+                    "progress": {
+                        "attempt": row["attempt"],
+                        "step": step_idx,
+                        "total": total,
+                        "current_mode": current_mode,
+                        "completed_modes": list(completed_modes),
+                        "modes": planned_modes,
+                        "stage": stage,
+                        "elapsed_s": round(time.monotonic() - started_at, 1),
+                    },
+                }
+
+            publish_progress(0, max(len(planned_modes), 1), planned_modes[0] if planned_modes else None, "preparing")
+            plan_kwargs = {
+                "compare": True,
+                "destination": destination,
+                "include_temporal": body.include_temporal,
+                "compare_modes": body.modes,
+            }
+            if "progress_callback" in inspect.signature(manager._make_plan).parameters:
+                plan_kwargs["progress_callback"] = publish_progress
+            result = manager._make_plan(row, **plan_kwargs)
+            publish_progress(len(result["metrics"]), len(result["metrics"]), None, "plotting")
             _save_ik_plot(result["metrics"], destination, manager.settings.side)
+            publish_progress(len(result["metrics"]), len(result["metrics"]), None, "encoding_video")
+            _write_compare_view(manager, row, destination, list(result["metrics"]))
             return {
                 **result,
                 "attempt": row["attempt"],
                 "plot": "comparison/summary.png",
-                "files": [f"comparison/summary.{ext}" for ext in ("csv", "json", "png", "svg")],
+                "compare_view_file": "comparison/compare_view.json",
+                "files": [
+                    "comparison/summary.csv",
+                    "comparison/summary.json",
+                    "comparison/summary.png",
+                    "comparison/summary.svg",
+                    "comparison/compare_view.json",
+                ],
             }
         plan = gripper_pipeline.load_plan(row["plan"], manager.config)
         if body.command == "replay":
@@ -1103,9 +1630,99 @@ def evaluate(id: str, body: EpisodeJob):
     try:
         with follower_lock, _lock:
             _ensure_idle()
-            return _job(run)
+            return _job(run, kind=f"evaluation-{body.command}")
     except ValueError as exc:
         raise _api_error(exc) from exc
+
+
+def _finite_round(value: float, digits: int) -> float | None:
+    num = float(value)
+    return round(num, digits) if np.isfinite(num) else None
+
+
+def _write_compare_view(manager, row, destination: Path, mode_names: list[str]) -> None:
+    """Serialize compact synchronized 3D joint trajectories and per-frame error curves for UI comparison."""
+    from telegrip.mocopi.dataset import gripper_pipeline
+
+    from .mocopi_playback import prepare_playback
+
+    video_meta = None
+    try:
+        playback = prepare_playback(manager, row)
+        video_meta = {
+            "video_id": playback["video_id"],
+            "fps": playback["fps"],
+            "frames": playback["frames"],
+        }
+    except (ValueError, OSError, KeyError):
+        video_meta = None
+
+    time_s: list[float] = []
+    fps = int(manager.settings.fps or 30)
+    active_sides: list[str] = []
+    modes_payload: dict[str, dict] = {}
+    for name in mode_names:
+        plan_file = destination / f"{name}.plan.json"
+        if not plan_file.is_file():
+            continue
+        plan = gripper_pipeline.load_plan(plan_file, manager.config)
+        frames = plan.get("frames") or []
+        if not frames:
+            continue
+        if not time_s:
+            fps = int(plan.get("fps") or fps)
+            t0 = float(frames[0]["source_time_s"])
+            time_s = [round(float(frame["source_time_s"]) - t0, 4) for frame in frames]
+            active_sides = list(
+                plan.get("active_sides")
+                or ([manager.settings.side] if manager.settings.side else ["left", "right"])
+            )
+        joints_deg = [
+            [
+                _finite_round(angle, 2) or 0.0
+                for side in gripper_pipeline.ROBOT_ORDER
+                for angle in frame["arms"][side]["joint_deg"]
+            ]
+            for frame in frames
+        ]
+        series: dict[str, dict[str, list[float | None]]] = {}
+        for side in active_sides:
+            q = np.asarray([frame["arms"][side]["joint_deg"][:7] for frame in frames], dtype=float)
+            vel = np.zeros(len(frames), dtype=float)
+            if len(frames) > 1:
+                vel[1:] = np.max(np.abs(np.diff(q, axis=0)), axis=1) * float(fps)
+            series[side] = {
+                "tcp_pos_err_mm": [
+                    _finite_round(float(frame["arms"][side]["position_error_m"]) * 1000.0, 2)
+                    for frame in frames
+                ],
+                "tcp_ori_err_deg": [
+                    _finite_round(frame["arms"][side]["orientation_error_deg"], 2) for frame in frames
+                ],
+                "upper_arm_err_deg": [
+                    _finite_round(frame["arms"][side].get("upper_arm_direction_error_deg", 0.0), 2)
+                    for frame in frames
+                ],
+                "max_joint_vel_deg_s": [_finite_round(v, 1) for v in vel],
+            }
+        modes_payload[name] = {
+            "blocking_frames": sorted({int(item["frame"]) for item in plan.get("blocking_reasons", [])}),
+            "collision_counts": [int((frame.get("collision") or {}).get("count", 0)) for frame in frames],
+            "joints_deg": joints_deg,
+            "series": series,
+        }
+
+    payload = {
+        "attempt": row["attempt"],
+        "fps": fps,
+        "time_s": time_s,
+        "active_sides": active_sides,
+        "video": video_meta,
+        "modes": modes_payload,
+    }
+    (destination / "compare_view.json").write_text(
+        json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8"
+    )
 
 
 def _save_ik_plot(results, directory, selected_side):
@@ -1122,7 +1739,7 @@ def _save_ik_plot(results, directory, selected_side):
         (plots[1], "TCP orientation RMSE (deg)", "orientation_error_deg", 1),
     ):
         for side in sides:
-            values = [results[mode]["arms"][side].get(key) or {} for mode in modes]
+            values = [results[mode]["arms"].get(side, {}).get(key) or {} for mode in modes]
             ax.plot(
                 modes, [record.get("rmse", float("nan")) * scale for record in values], marker="o", label=side
             )

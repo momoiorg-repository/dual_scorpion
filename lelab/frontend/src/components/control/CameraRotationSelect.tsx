@@ -12,7 +12,7 @@ export default function CameraRotationSelect({ rotation, onChange, disabled }: P
   const id = useId();
   return (
     <div className="flex items-center gap-2 text-xs">
-      <Label htmlFor={id} className="text-gray-400">Rotation</Label>
+      <Label htmlFor={id} className="text-gray-400">Rotation（回転角度）</Label>
       <select
         id={id}
         value={rotation ?? ""}
@@ -20,7 +20,7 @@ export default function CameraRotationSelect({ rotation, onChange, disabled }: P
         onChange={(event) => onChange(cameraRotation(Number(event.target.value)))}
         className="bg-gray-800 border border-gray-700 rounded text-white text-xs h-7 px-2"
       >
-        {rotation === null && <option value="" disabled>Choose rotation</option>}
+        {rotation === null && <option value="" disabled>Choose rotation（回転を選択）</option>}
         {CAMERA_ROTATIONS.map((angle) => (
           <option key={angle} value={angle}>{angle}° clockwise</option>
         ))}

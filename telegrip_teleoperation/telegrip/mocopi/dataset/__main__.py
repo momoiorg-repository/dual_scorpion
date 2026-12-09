@@ -429,6 +429,33 @@ def parser():
     for option in ("raw", "human-dataset", "joint-dataset", "plot-dataset", "plan", "output"):
         audit.add_argument(f"--{option}", required=True)
     audit.add_argument("--episode", type=int, default=0)
+
+    p1 = sub.add_parser(
+        "phase1-audit", help="Run 10-stage Phase 1 root-cause audit & 5-offset comparison on a session"
+    )
+    p1.add_argument("--raw", required=True)
+    p1.add_argument("--calibration", required=True)
+    p1.add_argument("--plan", required=True)
+    p1.add_argument("--dataset")
+    p1.add_argument("--episode", type=int, default=0)
+    p1.add_argument("--repo-id")
+    p1.add_argument("--reference")
+    p1.add_argument("--output", required=True)
+
+    tag_gen = sub.add_parser(
+        "apriltag-generate", help="Generate actual-size printable tag36h11 PNG/SVG/PDF & ChArUco board"
+    )
+    tag_gen.add_argument("--board", help="Optional MarkerBoardConfig YAML/JSON")
+    tag_gen.add_argument("--output", default="assets/apriltags")
+    tag_gen.add_argument("--dpi", type=int, default=300)
+
+    mj_vid = sub.add_parser(
+        "mujoco-export-video", help="Export synchronized MuJoCo replay video with optional human footage"
+    )
+    mj_vid.add_argument("--plan", required=True)
+    mj_vid.add_argument("--output", required=True)
+    mj_vid.add_argument("--raw", help="Optional raw session directory to overlay Head Camera video")
+
     from .gripper_cli import add_commands
 
     add_commands(sub)
@@ -461,6 +488,44 @@ def main():
                 args.output,
                 args.episode,
             )
+        elif args.command == "phase1-audit":
+            from .root_cause_audit import audit_plan_and_dataset
+
+            result = audit_plan_and_dataset(
+                config,
+                raw_session_path=args.raw,
+                calibration_path=args.calibration,
+                plan_path=args.plan,
+                dataset_root=args.dataset,
+                dataset_episode_index=args.episode,
+                repo_id=args.repo_id,
+                reference_path=args.reference,
+            )
+            out = Path(args.output)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        elif args.command == "apriltag-generate":
+            from ..apriltag import MarkerBoardConfig, build_default_cad_marker_config, generate_printable_pack
+
+            board = MarkerBoardConfig.load(args.board) if args.board else build_default_cad_marker_config()
+            result = generate_printable_pack(board, args.output, dpi=args.dpi)
+        elif args.command == "mujoco-export-video":
+            import cv2
+
+            from .pipeline_v2 import export_synchronized_comparison_video
+
+            plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+            human_imgs = None
+            if args.raw:
+                from .session import Session, nearest_index
+
+                sess = Session(args.raw)
+                human_imgs = [
+                    cv2.imread(str(sess.root / sess.camera[nearest_index(sess.camera_times, fr["source_time_s"])]["file"]))
+                    for fr in plan["frames"]
+                ]
+            vid = export_synchronized_comparison_video(config, plan, args.output, human_images=human_imgs)
+            result = {"video": str(vid), "frames": len(plan["frames"]), "fps": plan["fps"]}
         elif args.command == "capture":
             result = capture_session(
                 config,

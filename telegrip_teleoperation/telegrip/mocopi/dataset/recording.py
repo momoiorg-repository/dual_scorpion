@@ -37,7 +37,7 @@ class RecordingSettings:
     side: str | None = None
     park: list[float] | None = None
     obstacles: str | None = None
-    ik_mode: str = "hand-6dof"
+    ik_mode: str = "trajectory-opt"
     conversion: str = "batch"
     reference_points: list[dict] = field(default_factory=list)
     reference_time_s: float = 40
@@ -54,13 +54,14 @@ class RecordingSettings:
 
     def __post_init__(self):
         if self.mode not in ("mocopi", "human-gripper", "mujoco") or self.conversion not in (
+            "defer",
             "batch",
             "episode",
         ):
             raise ValueError("Unsupported recording or conversion mode")
         if self.pivot_mode not in ("strict", "mocopi"):
             raise ValueError("Unsupported pivot mode")
-        if self.ik_mode not in (*pipeline.IK_MODES, pipeline.COLLISION_IK):
+        if self.ik_mode not in pipeline.SUPPORTED_IK_MODES:
             raise ValueError("Unsupported IK mode")
         if not self.task.strip() or not self.reference_id.strip():
             raise ValueError("Task and World reference ID are required")
@@ -405,8 +406,10 @@ class EpisodeRecorder:
             self.wake.clear()
         if self.command == "pause":
             self._pause(source)
-        if self.command == "next":
+        skipped = self.command == "next"
+        if skipped:
             self.command = None
+        return skipped
 
     def _pause(self, source):
         self.command = None
@@ -521,7 +524,19 @@ class EpisodeRecorder:
             if len([segment for segment in segments if len(segment) >= 2]) != 1:
                 raise ValueError("Mocopi capture did not form one contiguous episode")
 
-    def _make_plan(self, row, *, compare=False, destination=None, mode=None, calibration_path=None):
+    def _make_plan(
+        self,
+        row,
+        *,
+        compare=False,
+        destination=None,
+        mode=None,
+        calibration_path=None,
+        include_temporal=False,
+        compare_modes=None,
+        progress_callback=None,
+        joint_limits_by_side=None,
+    ):
         s = self.settings
         mode = mode or s.ik_mode
         if mode == "default" and not compare:
@@ -547,7 +562,11 @@ class EpisodeRecorder:
             side=s.side,
             park=s.park,
             compare=compare,
+            include_temporal=include_temporal,
+            compare_modes=compare_modes,
             mocopi_gap_s=self.mocopi_gap_s,
+            progress_callback=progress_callback,
+            joint_limits_by_side=joint_limits_by_side,
         )
         if compare:
             return {"metrics": report, "path": str(path)}
@@ -661,8 +680,12 @@ class EpisodeRecorder:
                     self._wait("countdown", self.settings.countdown_s, source)
                     while self.command != "stop":
                         if self.status()["saved_episodes"] >= self.settings.num_episodes:
-                            self._export()
-                            if self.status()["saved_episodes"] >= self.settings.num_episodes:
+                            if self.settings.conversion != "defer":
+                                self._export()
+                            if (
+                                self.status()["saved_episodes"] >= self.settings.num_episodes
+                                or any(self._can_retry_ik(r) for r in self.doc["episodes"])
+                            ):
                                 break
                             self._wait("resetting", self.settings.reset_time_s, source)
                             continue
@@ -732,9 +755,15 @@ class EpisodeRecorder:
                         ):
                             self._export()
                         if self.status()["saved_episodes"] < self.settings.num_episodes:
+                            skipped = False
                             if self.settings.reset_time_s > 0:
-                                self._wait("resetting", self.settings.reset_time_s, source)
-                            elif not self.settings.raw_only and self.settings.countdown_s > 0:
+                                skipped = self._wait("resetting", self.settings.reset_time_s, source)
+                            if (
+                                not skipped
+                                and self.command != "stop"
+                                and not self.settings.raw_only
+                                and self.settings.countdown_s > 0
+                            ):
                                 self._wait("countdown", self.settings.countdown_s, source)
             if export_only:
                 self._export(retry_ik=retry_ik)

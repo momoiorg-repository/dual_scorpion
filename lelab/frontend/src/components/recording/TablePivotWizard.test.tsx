@@ -514,3 +514,73 @@ test("completes two-click neutral-pose calibration with auto-discovered dual Piv
     host.remove();
   }
 });
+
+test("opens directly to simple ruler-measured TCP + neutral pose without switching to discovered pivots", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  type Props = ComponentProps<typeof TablePivotWizard>;
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/recent-pivots")) {
+      return {
+        latest_by_side: {
+          left: { side: "left", reference_id: "old-pivot", fit: "/raw/l-fit", validation: "/raw/l-val", pivot_mode: "mocopi" },
+        },
+        pairs: [],
+      };
+    }
+    return {};
+  });
+  const props: Props = {
+    open: true,
+    setOpen: vi.fn(),
+    initialSide: "left",
+    initialReference: "ruler-table",
+    initialMode: "stationary",
+    defaultDeskMode: "neutral_pose",
+    defaultOffsetMode: "manual",
+    api: async <T,>(path: string, _body?: unknown) => await request(path) as T,
+    baseUrl: "",
+    status: null,
+    blocked: false,
+    captureError: "",
+    stop: vi.fn(),
+    capture: vi.fn(),
+    continueCalibration: vi.fn(),
+  };
+  try {
+    await act(async () => { root.render(<TablePivotWizard {...props} />); });
+    expect(document.body.textContent).toContain("定規でシンプル手測定 ＋ ニュートラル姿勢一発合わせ（Pivot なし");
+    expect(document.body.textContent).toContain("定規で測る場所：Mocopi センサー中心 → TCP（動く指の付け根ピン）");
+    expect(document.body.querySelector('svg[aria-label*="手首MocopiセンサーからTCPピンまでの実機CADガイド"]')).not.toBeNull();
+    expect(document.body.querySelector('svg[aria-label*="実機CAD"]')).not.toBeNull();
+    expect(document.body.textContent).not.toContain("引き継ぐ Pivot 収録データ（自動検出）");
+
+    const yInput = document.body.querySelector<HTMLInputElement>('input[aria-label="手首→TCP Y mm"]')!;
+    const zInput = document.body.querySelector<HTMLInputElement>('input[aria-label="手首→TCP Z mm"]')!;
+    expect(yInput.value).toBe("0");
+    await act(async () => {
+      const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setVal?.call(yInput, "85");
+      yInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setVal?.call(zInput, "25");
+      zInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const combined = document.body.querySelector<HTMLInputElement>('input[aria-label="手首→TCP(ヒンジ軸) XYZ [mm]"]')!;
+    expect(combined.value).toBe("0 85 25");
+    expect(document.body.textContent).toContain("水平 Y = 85 mm");
+    expect(document.body.textContent).toContain("上下 Z = 25 mm");
+    expect(document.body.textContent).toContain("赤い斜め直線ではなく直角に測る");
+    // Side-by-side layout wrapper contains both X/Y/Z input and CAD diagram container
+    const diagram = document.body.querySelector('[aria-label*="実機CAD測定図"]')!;
+    const sideBySideGrid = yInput.closest(".md\\:grid-cols-\\[minmax\\(250px\\,0\\.84fr\\)_minmax\\(0\\,1\\.32fr\\)\\]");
+    expect(sideBySideGrid).not.toBeNull();
+    expect(sideBySideGrid!.contains(diagram)).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
